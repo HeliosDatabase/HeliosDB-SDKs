@@ -255,7 +255,27 @@ class HeliosDBVectorStore(VectorStore if LANGCHAIN_AVAILABLE else object):  # ty
                 print(doc.page_content, doc.metadata["score"])
         """
         if self._embedding is None:
-            raise ValueError("Embeddings are required for similarity_search")
+            results = self._store.similarity_search(
+                query,
+                top_k=k,
+                filter=kwargs.get("filter"),
+                include_metadata=True,
+            )
+            documents = []
+            for result in results:
+                meta = dict(result.metadata or {})
+                text = meta.pop("text", meta.pop("content", ""))
+                documents.append(
+                    Document(
+                        page_content=str(text),
+                        metadata={
+                            **meta,
+                            "score": result.score,
+                            "id": result.id,
+                        },
+                    )
+                )
+            return documents
 
         query_embedding = self._embedding.embed_query(query)
         return self.similarity_search_by_vector(query_embedding, k, **kwargs)
@@ -289,15 +309,18 @@ class HeliosDBVectorStore(VectorStore if LANGCHAIN_AVAILABLE else object):  # ty
 
         documents = []
         for result in results:
-            text = result.metadata.pop("text", "")
-            documents.append(Document(
-                page_content=text,
-                metadata={
-                    **result.metadata,
-                    "score": result.score,
-                    "id": result.id,
-                },
-            ))
+            meta = dict(result.metadata or {})
+            text = meta.pop("text", meta.pop("content", ""))
+            documents.append(
+                Document(
+                    page_content=str(text),
+                    metadata={
+                        **meta,
+                        "score": result.score,
+                        "id": result.id,
+                    },
+                )
+            )
         return documents
 
     def similarity_search_with_score(
@@ -495,28 +518,84 @@ class HeliosDBRetriever(BaseRetriever if LANGCHAIN_AVAILABLE else object):  # ty
         """
         _check_langchain()
 
-        store = HeliosDBVectorStore(
-            connection_string=self.client._url if hasattr(self.client, "_url") else "http://localhost:8080",
-            collection_name=self.collection,
-            embedding=self.embedding,
+        vs = self.client.vector_store(
+            self.collection,
             dimension=self.dimension,
             metric=self.metric,
         )
 
-        # When no local embedding is configured, fall back to the raw
-        # vector_store search API so server-side embedding is used.
         if self.embedding is None:
-            vs = self.client.vector_store(self.collection)
-            results = vs.search(query, top_k=self.k)
-            return [
-                Document(
-                    page_content=r.get("content", r.get("text", "")),
-                    metadata={k: v for k, v in r.items() if k not in ("content", "text")},
+            results = vs.similarity_search(query, top_k=self.k, include_metadata=True)
+            documents = []
+            for r in results:
+                meta = dict(r.metadata or {})
+                text = meta.pop("text", meta.pop("content", ""))
+                documents.append(
+                    Document(
+                        page_content=str(text),
+                        metadata={**meta, "score": r.score, "id": r.id},
+                    )
                 )
-                for r in (results if isinstance(results, list) else [])
-            ]
+            return documents
 
-        return store.similarity_search(query, k=self.k)
+        vec = self.embedding.embed_query(query)
+        results = vs.search(vec, top_k=self.k, include_metadata=True)
+        return [
+            Document(
+                page_content=str((r.metadata or {}).get("text", (r.metadata or {}).get("content", ""))),
+                metadata={
+                    **{k: v for k, v in (r.metadata or {}).items() if k not in ("text", "content")},
+                    "score": r.score,
+                    "id": r.id,
+                },
+            )
+            for r in results
+        ]
+
+
+class HeliosDBCodeKBRetriever(BaseRetriever if LANGCHAIN_AVAILABLE else object):  # type: ignore
+    """LangChain retriever backed by HeliosDB-CodeKB-MCP v0.3.0 (`helios` ask action)."""
+
+    endpoint_url: str = "http://127.0.0.1:8765/mcp"
+    api_key: Optional[str] = None
+    bearer_token: Optional[str] = None
+    max_results: int = 8
+
+    class Config:
+        arbitrary_types_allowed = True
+
+    def _get_relevant_documents(
+        self,
+        query: str,
+        *,
+        run_manager: Optional[CallbackManagerForRetrieverRun] = None,
+    ) -> List[Document]:
+        _check_langchain()
+        from heliosdb.mcp import CodeKBClient
+
+        with CodeKBClient(
+            self.endpoint_url,
+            api_key=self.api_key,
+            bearer_token=self.bearer_token,
+        ) as kb:
+            card = kb.ask(query)
+
+        docs: List[Document] = []
+        for idx, ev in enumerate(card.evidence[: self.max_results]):
+            snippet = ev.get("snippet") or ev.get("content") or ev.get("summary") or card.text
+            docs.append(
+                Document(
+                    page_content=str(snippet),
+                    metadata={
+                        **{k: v for k, v in ev.items() if k not in ("snippet", "content")},
+                        "answer_summary": card.text,
+                        "rank": idx,
+                    },
+                )
+            )
+        if not docs and card.text:
+            docs.append(Document(page_content=card.text, metadata={"citations": card.citations}))
+        return docs
 
 
 class HeliosDBChatMemory(BaseMemory if LANGCHAIN_AVAILABLE else object):  # type: ignore

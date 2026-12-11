@@ -1,341 +1,402 @@
-"""
-HeliosDB Vector Store operations.
-
-Provides vector storage, similarity search, and text embedding functionality.
-"""
+"""Vector store operations aligned with HeliosDB Nano v5 (/v1/vectors/* + ApiResponse)."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, Union
 
-from heliosdb.models import VectorEntry, VectorSearchResult, VectorStore as VectorStoreModel
+from heliosdb.exceptions import HeliosDBError, NotFoundError
+from heliosdb.models import VectorEntry, VectorSearchResult
+from heliosdb.models import VectorStore as VectorStoreModel
 
 if TYPE_CHECKING:
     from heliosdb.client import HeliosDB
 
 
+def _unwrap_api_data(payload: Any) -> Any:
+    if isinstance(payload, dict) and "success" in payload:
+        if not payload.get("success", False):
+            err = payload.get("error") or {}
+            msg = err.get("message") if isinstance(err, dict) else str(err or "Vector API error")
+            code = err.get("code") if isinstance(err, dict) else None
+            raise HeliosDBError(msg or "Vector API error", code=code, details={"error": err})
+        return payload.get("data")
+    return payload
+
+
 class VectorStore:
-    """
-    Vector store for semantic search and embeddings.
-
-    Supports storing vectors with metadata, similarity search,
-    and automatic text embedding.
-
-    Example:
-        store = db.vector_store("documents", dimension=1536)
-
-        # Add vectors directly
-        store.upsert([
-            {"id": "doc1", "vector": [0.1, 0.2, ...], "metadata": {"title": "Hello"}}
-        ])
-
-        # Or add texts (auto-embedded)
-        store.add_texts(["Hello world", "AI is amazing"], metadatas=[{"source": "intro"}])
-
-        # Search
-        results = store.similarity_search("greeting", k=5)
-        for r in results:
-            print(f"{r.id}: {r.score}")
-    """
+    """High-level handle to a HeliosDB v5 vector store (/v1/vectors/stores/{name})."""
 
     def __init__(
         self,
         client: "HeliosDB",
         name: str,
         *,
-        dimension: Optional[int] = None,
+        dimension: int = 1536,
         metric: str = "cosine",
+        index_type: str = "hnsw",
+        embedding_provider: Optional[Any] = None,
         create_if_missing: bool = True,
     ) -> None:
         self._client = client
-        self.name = name
-        self.dimension = dimension
-        self.metric = metric
-        self._info: Optional[VectorStoreModel] = None
+        self._name = name
+        self._dimension = dimension
+        self._metric = metric
+        self._index_type = index_type
+        self._embedding_provider = embedding_provider
+        self._ensured = False
 
-        if create_if_missing and dimension is not None:
+        if create_if_missing:
             self._ensure_exists()
 
-    def _ensure_exists(self) -> None:
-        """Ensure the vector store exists, create if missing."""
-        try:
-            self._info = self._get_info()
-        except Exception:
-            if self.dimension is None:
-                raise ValueError("dimension is required to create vector store")
-            self._create()
-
-    def _get_info(self) -> VectorStoreModel:
-        """Get vector store info from server."""
-        http_client = self._client._get_client()
-        response = http_client.get(f"/v1/vectors/stores/{self.name}")
-        data = self._client._handle_response(response)
-        return VectorStoreModel(**data)
-
-    def _create(self) -> VectorStoreModel:
-        """Create the vector store."""
-        http_client = self._client._get_client()
-        payload = {
-            "name": self.name,
-            "dimension": self.dimension,
-            "metric": self.metric,
-        }
-        response = http_client.post("/v1/vectors/stores", json=payload)
-        data = self._client._handle_response(response)
-        self._info = VectorStoreModel(**data)
-        return self._info
+    @property
+    def name(self) -> str:
+        return self._name
 
     @property
+    def dimension(self) -> int:
+        return self._dimension
+
+    @property
+    def dimensions(self) -> int:
+        return self._dimension
+
+    def _ensure_exists(self) -> None:
+        if self._ensured:
+            return
+        try:
+            self._get_info()
+            self._ensured = True
+        except NotFoundError:
+            self._create()
+            self._ensured = True
+
+    def _get_info(self) -> VectorStoreModel:
+        data = _unwrap_api_data(self._client._request("GET", f"/v1/vectors/stores/{self._name}"))
+        return VectorStoreModel.model_validate(data)
+
+    def _create(self) -> VectorStoreModel:
+        data = _unwrap_api_data(
+            self._client._request(
+                "POST",
+                "/v1/vectors/stores",
+                json={
+                    "name": self._name,
+                    "dimensions": self._dimension,
+                    "metric": self._metric,
+                    "index_type": self._index_type,
+                },
+            )
+        )
+        return VectorStoreModel.model_validate(data)
+
     def info(self) -> VectorStoreModel:
-        """Get vector store information."""
-        if self._info is None:
-            self._info = self._get_info()
-        return self._info
+        """Fetch current metadata and vector count for this store."""
+        return self._get_info()
+
+    def insert(
+        self,
+        vectors: list[list[float]],
+        *,
+        ids: Optional[list[str]] = None,
+        metadata: Optional[list[dict[str, Any]]] = None,
+        namespace: Optional[str] = None,
+    ) -> list[str]:
+        """Batch-insert parallel arrays of vectors and optional IDs/metadata."""
+        self._ensure_exists()
+        payload: dict[str, Any] = {"vectors": vectors}
+        if ids is not None:
+            payload["ids"] = ids
+        if metadata is not None:
+            payload["metadata"] = metadata
+        if namespace is not None:
+            payload["namespace"] = namespace
+        data = _unwrap_api_data(
+            self._client._request("POST", f"/v1/vectors/stores/{self._name}/vectors", json=payload)
+        )
+        return list((data or {}).get("ids") or [])
 
     def upsert(
         self,
         vectors: list[dict[str, Any]],
+        *,
+        namespace: Optional[str] = None,
     ) -> int:
-        """
-        Upsert vectors into the store.
+        """Upsert items ({id, values|vector, metadata?}) into POST .../upsert."""
+        self._ensure_exists()
+        normalized: list[dict[str, Any]] = []
+        for entry in vectors:
+            values = entry.get("values") if "values" in entry else entry.get("vector")
+            item: dict[str, Any] = {"id": entry["id"], "values": values}
+            if entry.get("metadata") is not None:
+                item["metadata"] = entry["metadata"]
+            normalized.append(item)
 
-        Args:
-            vectors: List of vector entries with id, vector, and optional metadata
+        payload: dict[str, Any] = {"vectors": normalized}
+        if namespace is not None:
+            payload["namespace"] = namespace
+        data = _unwrap_api_data(
+            self._client._request("POST", f"/v1/vectors/stores/{self._name}/upsert", json=payload)
+        )
+        return int((data or {}).get("upserted_count") or len(normalized))
 
-        Returns:
-            Number of upserted vectors
+    async def aupsert(
+        self,
+        vectors: list[dict[str, Any]],
+        *,
+        namespace: Optional[str] = None,
+    ) -> int:
+        normalized: list[dict[str, Any]] = []
+        for entry in vectors:
+            values = entry.get("values") if "values" in entry else entry.get("vector")
+            item: dict[str, Any] = {"id": entry["id"], "values": values}
+            if entry.get("metadata") is not None:
+                item["metadata"] = entry["metadata"]
+            normalized.append(item)
+        payload: dict[str, Any] = {"vectors": normalized}
+        if namespace is not None:
+            payload["namespace"] = namespace
+        data = _unwrap_api_data(
+            await self._client._arequest("POST", f"/v1/vectors/stores/{self._name}/upsert", json=payload)
+        )
+        return int((data or {}).get("upserted_count") or len(normalized))
 
-        Example:
-            store.upsert([
-                {"id": "doc1", "vector": [0.1, 0.2, ...], "metadata": {"title": "Doc 1"}},
-                {"id": "doc2", "vector": [0.3, 0.4, ...], "metadata": {"title": "Doc 2"}},
-            ])
-        """
-        http_client = self._client._get_client()
-        payload = {"vectors": vectors}
-        response = http_client.post(f"/v1/vectors/stores/{self.name}/vectors", json=payload)
-        data = self._client._handle_response(response)
-        return data.get("upserted", 0)
-
-    async def aupsert(self, vectors: list[dict[str, Any]]) -> int:
-        """Upsert vectors (async)."""
-        http_client = await self._client._get_async_client()
-        payload = {"vectors": vectors}
-        response = await http_client.post(f"/v1/vectors/stores/{self.name}/vectors", json=payload)
-        data = self._client._handle_response(response)
-        return data.get("upserted", 0)
+    def fetch(self, ids: list[str], *, namespace: Optional[str] = None) -> list[VectorEntry]:
+        """Fetch stored vectors by ID via GET /v1/vectors/stores/{name}/vectors/{comma_ids}."""
+        self._ensure_exists()
+        if not ids:
+            return []
+        joined = ",".join(ids)
+        params = {"namespace": namespace} if namespace else None
+        data = _unwrap_api_data(
+            self._client._request("GET", f"/v1/vectors/stores/{self._name}/vectors/{joined}", params=params)
+        )
+        return [VectorEntry.model_validate(item) for item in (data or [])]
 
     def search(
         self,
         vector: list[float],
-        *,
         top_k: int = 10,
+        *,
+        min_score: Optional[float] = None,
         filter: Optional[dict[str, Any]] = None,
+        include_values: Optional[bool] = None,
         include_metadata: bool = True,
-        include_vectors: bool = False,
+        namespace: Optional[str] = None,
     ) -> list[VectorSearchResult]:
-        """
-        Search for similar vectors.
-
-        Args:
-            vector: Query vector
-            top_k: Number of results to return
-            filter: Metadata filter
-            include_metadata: Include metadata in results
-            include_vectors: Include vectors in results
-
-        Returns:
-            List of search results sorted by similarity
-        """
-        http_client = self._client._get_client()
+        """Similarity search by precomputed query vector."""
+        self._ensure_exists()
         payload: dict[str, Any] = {
             "vector": vector,
             "top_k": top_k,
             "include_metadata": include_metadata,
-            "include_vectors": include_vectors,
         }
-        if filter:
+        if min_score is not None:
+            payload["min_score"] = min_score
+        if filter is not None:
             payload["filter"] = filter
-
-        response = http_client.post(f"/v1/vectors/stores/{self.name}/search", json=payload)
-        data = self._client._handle_response(response)
-        return [VectorSearchResult(**r) for r in data.get("results", [])]
+        if include_values is not None:
+            payload["include_values"] = include_values
+        if namespace is not None:
+            payload["namespace"] = namespace
+        data = _unwrap_api_data(
+            self._client._request("POST", f"/v1/vectors/stores/{self._name}/search", json=payload)
+        )
+        results = (data or {}).get("results") or []
+        return [VectorSearchResult.model_validate(r) for r in results]
 
     async def asearch(
         self,
         vector: list[float],
-        *,
         top_k: int = 10,
+        *,
+        min_score: Optional[float] = None,
         filter: Optional[dict[str, Any]] = None,
+        include_values: Optional[bool] = None,
         include_metadata: bool = True,
-        include_vectors: bool = False,
+        namespace: Optional[str] = None,
     ) -> list[VectorSearchResult]:
-        """Search for similar vectors (async)."""
-        http_client = await self._client._get_async_client()
         payload: dict[str, Any] = {
             "vector": vector,
             "top_k": top_k,
             "include_metadata": include_metadata,
-            "include_vectors": include_vectors,
         }
-        if filter:
+        if min_score is not None:
+            payload["min_score"] = min_score
+        if filter is not None:
             payload["filter"] = filter
-
-        response = await http_client.post(f"/v1/vectors/stores/{self.name}/search", json=payload)
-        data = self._client._handle_response(response)
-        return [VectorSearchResult(**r) for r in data.get("results", [])]
+        if include_values is not None:
+            payload["include_values"] = include_values
+        if namespace is not None:
+            payload["namespace"] = namespace
+        data = _unwrap_api_data(
+            await self._client._arequest("POST", f"/v1/vectors/stores/{self._name}/search", json=payload)
+        )
+        results = (data or {}).get("results") or []
+        return [VectorSearchResult.model_validate(r) for r in results]
 
     def add_texts(
         self,
         texts: list[str],
-        *,
         metadatas: Optional[list[dict[str, Any]]] = None,
         ids: Optional[list[str]] = None,
-        embedding_model: Optional[str] = None,
+        *,
+        namespace: Optional[str] = None,
     ) -> list[str]:
-        """
-        Add texts with automatic embedding.
+        """Store raw texts (local embedding provider if configured, else server-side /texts)."""
+        self._ensure_exists()
+        if self._embedding_provider is not None:
+            import uuid
 
-        Args:
-            texts: List of text strings to embed and store
-            metadatas: Optional metadata for each text
-            ids: Optional IDs for each text (auto-generated if not provided)
-            embedding_model: Embedding model to use
+            embeddings = self._embedding_provider.embed_documents(texts)
+            assigned_ids = ids or [str(uuid.uuid4()) for _ in texts]
+            entries = []
+            for idx, (text, vec) in enumerate(zip(texts, embeddings)):
+                meta = dict(metadatas[idx]) if metadatas and idx < len(metadatas) else {}
+                meta.setdefault("text", text)
+                entries.append({"id": assigned_ids[idx], "values": vec, "metadata": meta})
+            self.upsert(entries, namespace=namespace)
+            return assigned_ids
 
-        Returns:
-            List of IDs for the added texts
-
-        Example:
-            ids = store.add_texts(
-                ["Hello world", "AI is great"],
-                metadatas=[{"source": "intro"}, {"source": "main"}]
-            )
-        """
-        http_client = self._client._get_client()
         payload: dict[str, Any] = {"texts": texts}
-        if metadatas:
-            payload["metadatas"] = metadatas
-        if ids:
+        if ids is not None:
             payload["ids"] = ids
-        if embedding_model:
-            payload["embedding_model"] = embedding_model
-
-        response = http_client.post(f"/v1/vectors/stores/{self.name}/texts", json=payload)
-        data = self._client._handle_response(response)
-        return data.get("ids", [])
+        if metadatas is not None:
+            payload["metadatas"] = metadatas
+        if namespace is not None:
+            payload["namespace"] = namespace
+        data = _unwrap_api_data(
+            self._client._request("POST", f"/v1/vectors/stores/{self._name}/texts", json=payload)
+        )
+        return list((data or {}).get("ids") or [])
 
     async def aadd_texts(
         self,
         texts: list[str],
-        *,
         metadatas: Optional[list[dict[str, Any]]] = None,
         ids: Optional[list[str]] = None,
-        embedding_model: Optional[str] = None,
+        *,
+        namespace: Optional[str] = None,
     ) -> list[str]:
-        """Add texts with automatic embedding (async)."""
-        http_client = await self._client._get_async_client()
-        payload: dict[str, Any] = {"texts": texts}
-        if metadatas:
-            payload["metadatas"] = metadatas
-        if ids:
-            payload["ids"] = ids
-        if embedding_model:
-            payload["embedding_model"] = embedding_model
+        if self._embedding_provider is not None:
+            import uuid
 
-        response = await http_client.post(f"/v1/vectors/stores/{self.name}/texts", json=payload)
-        data = self._client._handle_response(response)
-        return data.get("ids", [])
+            embeddings = self._embedding_provider.embed_documents(texts)
+            assigned_ids = ids or [str(uuid.uuid4()) for _ in texts]
+            entries = []
+            for idx, (text, vec) in enumerate(zip(texts, embeddings)):
+                meta = dict(metadatas[idx]) if metadatas and idx < len(metadatas) else {}
+                meta.setdefault("text", text)
+                entries.append({"id": assigned_ids[idx], "values": vec, "metadata": meta})
+            await self.aupsert(entries, namespace=namespace)
+            return assigned_ids
+
+        payload: dict[str, Any] = {"texts": texts}
+        if ids is not None:
+            payload["ids"] = ids
+        if metadatas is not None:
+            payload["metadatas"] = metadatas
+        if namespace is not None:
+            payload["namespace"] = namespace
+        data = _unwrap_api_data(
+            await self._client._arequest("POST", f"/v1/vectors/stores/{self._name}/texts", json=payload)
+        )
+        return list((data or {}).get("ids") or [])
 
     def similarity_search(
         self,
         query: str,
+        top_k: int = 10,
         *,
-        k: int = 5,
         filter: Optional[dict[str, Any]] = None,
-        embedding_model: Optional[str] = None,
+        include_metadata: bool = True,
+        namespace: Optional[str] = None,
     ) -> list[VectorSearchResult]:
-        """
-        Search by text query (auto-embedded).
-
-        This is a convenience method that embeds the query text
-        and performs similarity search.
-
-        Args:
-            query: Text query to search for
-            k: Number of results
-            filter: Metadata filter
-            embedding_model: Embedding model to use
-
-        Returns:
-            List of similar results
-
-        Example:
-            results = store.similarity_search("machine learning tutorials", k=5)
-        """
-        # For now, use the texts endpoint which handles embedding
-        # In a full implementation, this would embed locally or call an API
-        http_client = self._client._get_client()
-        payload: dict[str, Any] = {
-            "texts": [query],
-            "top_k": k,
-        }
-        if filter:
-            payload["filter"] = filter
-        if embedding_model:
-            payload["embedding_model"] = embedding_model
-
-        # Use semantic search endpoint
-        response = http_client.post(
-            f"/v1/branches/main/semantic-search",
-            json={
-                "query": query,
-                "table": self.name,
-                "limit": k,
-                "filters": filter,
-            },
-        )
-
-        # Fallback to vector search if semantic search not available
-        try:
-            data = self._client._handle_response(response)
-            return [VectorSearchResult(**r) for r in data.get("results", [])]
-        except Exception:
-            # Fallback: would need to embed query first
-            raise NotImplementedError(
-                "Text similarity search requires embedding. "
-                "Either provide a vector or use the REST API's semantic search endpoint."
+        """Semantic text search via local embedding provider or /search/text."""
+        self._ensure_exists()
+        if self._embedding_provider is not None:
+            vec = self._embedding_provider.embed_query(query)
+            return self.search(
+                vec,
+                top_k=top_k,
+                filter=filter,
+                include_metadata=include_metadata,
+                namespace=namespace,
             )
 
-    def delete(self, ids: list[str]) -> int:
-        """
-        Delete vectors by ID.
-
-        Args:
-            ids: List of vector IDs to delete
-
-        Returns:
-            Number of deleted vectors
-        """
-        http_client = self._client._get_client()
-        payload = {"ids": ids}
-        response = http_client.request(
-            "DELETE",
-            f"/v1/vectors/stores/{self.name}/vectors",
-            json=payload,
+        payload: dict[str, Any] = {
+            "text": query,
+            "top_k": top_k,
+            "include_metadata": include_metadata,
+        }
+        if filter is not None:
+            payload["filter"] = filter
+        if namespace is not None:
+            payload["namespace"] = namespace
+        data = _unwrap_api_data(
+            self._client._request("POST", f"/v1/vectors/stores/{self._name}/search/text", json=payload)
         )
-        data = self._client._handle_response(response)
-        return data.get("deleted", 0)
+        results = (data or {}).get("results") or []
+        return [VectorSearchResult.model_validate(r) for r in results]
+
+    def hybrid_search(
+        self,
+        *,
+        text: Optional[str] = None,
+        vector: Optional[list[float]] = None,
+        top_k: int = 10,
+        alpha: float = 0.5,
+        filter: Optional[dict[str, Any]] = None,
+        namespace: Optional[str] = None,
+    ) -> list[VectorSearchResult]:
+        """Hybrid dense + lexical search via POST /v1/vectors/stores/{name}/search/hybrid."""
+        self._ensure_exists()
+        payload: dict[str, Any] = {"top_k": top_k, "alpha": alpha}
+        if text is not None:
+            payload["text"] = text
+        if vector is not None:
+            payload["vector"] = vector
+        if filter is not None:
+            payload["filter"] = filter
+        if namespace is not None:
+            payload["namespace"] = namespace
+        data = _unwrap_api_data(
+            self._client._request("POST", f"/v1/vectors/stores/{self._name}/search/hybrid", json=payload)
+        )
+        results = (data or {}).get("results") or []
+        return [VectorSearchResult.model_validate(r) for r in results]
+
+    def delete(
+        self,
+        ids: Optional[list[str]] = None,
+        *,
+        filter: Optional[dict[str, Any]] = None,
+        delete_all: Optional[bool] = None,
+        namespace: Optional[str] = None,
+    ) -> int:
+        """Delete vectors by ID, filter, or delete_all via POST .../delete."""
+        self._ensure_exists()
+        payload: dict[str, Any] = {}
+        if ids is not None:
+            payload["ids"] = ids
+        if filter is not None:
+            payload["filter"] = filter
+        if delete_all is not None:
+            payload["delete_all"] = delete_all
+        if namespace is not None:
+            payload["namespace"] = namespace
+        data = _unwrap_api_data(
+            self._client._request("POST", f"/v1/vectors/stores/{self._name}/delete", json=payload)
+        )
+        return int((data or {}).get("deleted_count") or (len(ids) if ids else 0))
 
     def drop(self) -> None:
-        """Delete this vector store."""
-        http_client = self._client._get_client()
-        response = http_client.delete(f"/v1/vectors/stores/{self.name}")
-        self._client._handle_response(response)
-        self._info = None
+        """Delete this entire vector store."""
+        _unwrap_api_data(self._client._request("DELETE", f"/v1/vectors/stores/{self._name}"))
+        self._ensured = False
 
     def count(self) -> int:
-        """Get the number of vectors in the store."""
-        return self.info.vector_count
+        """Return the number of vectors in the store."""
+        return self._get_info().vector_count
 
     def __repr__(self) -> str:
-        return f"VectorStore(name={self.name!r}, dimension={self.dimension})"
+        return f"VectorStore(name={self._name!r}, dimensions={self._dimension}, metric={self._metric!r})"

@@ -391,14 +391,16 @@ class SemanticMemory:
             for r in results
         ]
 
-    async def forget(self, fact_id: str) -> None:
-        """Remove a fact from memory.
+    async def forget(self, fact_id: str) -> int:
+        """Remove a fact from semantic vector memory by ID.
 
         Args:
             fact_id: ID of the fact to remove
+
+        Returns:
+            Number of deleted vector entries
         """
-        # Would need a delete endpoint - placeholder
-        pass
+        return await self.client.vector_delete(self.store_name, [fact_id])
 
     async def get_relevant_context(
         self,

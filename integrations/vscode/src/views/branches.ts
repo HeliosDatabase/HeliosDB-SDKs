@@ -35,7 +35,7 @@ export class BranchesTreeProvider implements vscode.TreeDataProvider<BranchItem>
 }
 
 class BranchItem extends vscode.TreeItem {
-    constructor(branch: Branch, isCurrent: boolean) {
+    constructor(public readonly branch: Branch, isCurrent: boolean) {
         super(branch.name, vscode.TreeItemCollapsibleState.None);
         this.description = isCurrent ? '(current)' : (branch.parent || '');
         this.tooltip = `Branch: ${branch.name}${branch.parent ? ` (from ${branch.parent})` : ''}\nCreated: ${branch.createdAt}`;

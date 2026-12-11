@@ -1,5 +1,8 @@
 # HeliosDB Go WASM procedure SDK
 
+> **Looking for HeliosDB-Proxy WASM plugins (`pre_query`, `route`, `post_query`, `authenticate`)?**
+> Use [`../proxy-plugin-wasm/`](../proxy-plugin-wasm/) instead. This module (`sdks/go/wasm`) targets **HeliosDB Full stored procedures** (`env.heliosdb_*` imports), which use a different ABI and are refused by HeliosProxy's plugin loader.
+
 Write HeliosDB Full WASM procedures in Go, compile them to WebAssembly with
 [TinyGo](https://tinygo.org), and test them natively with `go test`.
 

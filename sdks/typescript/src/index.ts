@@ -1,81 +1,91 @@
 /**
- * HeliosDB TypeScript SDK
- *
- * Official TypeScript/JavaScript client for HeliosDB - an AI-native
- * embedded database with PostgreSQL compatibility, vector search,
- * time-travel, and branching.
- *
- * @example
- * ```typescript
- * import { HeliosDB } from '@heliosdb/client';
- *
- * const db = new HeliosDB({
- *   url: 'http://localhost:8080',
- *   apiKey: process.env.HELIOSDB_API_KEY
- * });
- *
- * // Execute queries
- * const users = await db.query<User>('SELECT * FROM users WHERE active = $1', [true]);
- *
- * // Vector operations
- * const store = db.vectorStore('documents', { dimension: 1536 });
- * await store.upsert([{ id: 'doc1', vector: embedding, metadata: { title: 'Hello' } }]);
- * const results = await store.search(queryVector, { topK: 10 });
- * ```
- *
- * @packageDocumentation
+ * HeliosDB TypeScript SDK (v4.0.0) for Nano v5, Proxy v3.3.2, and CodeKB-MCP v0.3.0
  */
 
-// Main client
-export { HeliosDB, HeliosDBConfig } from './client/heliosdb';
+export { HeliosDB, encodeQueryParam, injectAsOfTimestamp } from './client/heliosdb';
+export type { HeliosDBConfig, TaggedQueryParam } from './client/heliosdb';
 
-// Supabase-compatible query builder
 export { QueryBuilder } from './client/query-builder';
+export { AuthClient } from './auth/index';
+export type { AuthResponse } from './auth/index';
+export { RealtimeChannel } from './realtime/index';
+export type { RealtimeEvent, RealtimePayload } from './realtime/index';
 
-// Auth
-export { AuthClient, AuthResponse } from './auth/index';
+export { VectorStore } from './vector/store';
+export type { VectorStoreConfig } from './vector/store';
 
-// Realtime
-export { RealtimeChannel, RealtimeEvent, RealtimePayload } from './realtime/index';
-
-// Vector operations
-export { VectorStore, VectorStoreConfig } from './vector/store';
-
-// Agent memory
 export { AgentMemory } from './memory/agent-memory';
-
-// LangChain-compatible conversation memory
 export { HeliosDBMemory } from './memory/index';
 
-// Types
+export { BranchContext, TableQuery, normalizeMergeStrategy } from './client/branch';
+
+export { PipelineTx, encodeHranaValue, decodeHranaValue } from './hrana/index';
+export type { HranaValue, HranaStmtResult } from './hrana/index';
+
+export {
+  TOTAL_SHARD_SLOTS,
+  ShardError,
+  xxh64,
+  normalizeDecimalText,
+  encodeHdbSlotV1,
+  hashHdbSlotV1,
+  shardSlot,
+} from './sharding/index';
+export type { ShardKeyValue } from './sharding/index';
+
+export {
+  ProxySQLClient,
+  ProxyAdminClient,
+  HintBuilder,
+  buildProxyDSN,
+} from './proxy/index';
+export type { ProxySQLConfig, ProxySQLResult } from './proxy/index';
+
+export { MCPClient, CodeKBClient } from './mcp/index';
+export type { AnswerCardV1 } from './mcp/index';
+
 export type {
-  QueryResult,
-  Column,
-  TableInfo,
-  TableSchema,
-  ColumnDefinition,
-  IndexInfo,
+  ActiveQuery,
   Branch,
-  MergeResult,
-  MergeConflict,
-  VectorStoreInfo,
-  VectorEntry,
-  VectorSearchResult,
-  VectorSearchOptions,
-  MemoryMessage,
-  MemorySearchResult,
+  BranchDiff,
+  BranchStats,
+  ChangeRecord,
+  ChatMessage,
+  ChatSession,
+  ChatSummary,
+  Column,
+  ColumnDefinition,
+  ContextWindow,
+  CreateBranchOptions,
   Document,
   DocumentChunk,
   DocumentSearchResult,
-  ChatSession,
-  ChatMessage,
-  ChatSummary,
+  ExecuteResult,
   HealthStatus,
+  IndexInfo,
   InferredSchema,
-  ChangeRecord,
+  InsertOptions,
+  MemoryMessage,
+  MemorySearchResult,
+  MergeConflict,
+  MergeResult,
+  NodeIdentity,
+  QueryOptions,
+  QueryResult,
+  ReadyStatus,
+  SchemaDiff,
+  SessionInfo,
+  TableDataPage,
+  TableInfo,
+  TableSchema,
+  TimeTravelOptions,
+  VectorEntry,
+  VectorSearchOptions,
+  VectorSearchResult,
+  VectorStoreInfo,
+  VersionInfo,
 } from './types';
 
-// Errors
 export {
   HeliosDBError,
   ConnectionError,
@@ -87,6 +97,3 @@ export {
   TimeoutError,
   RateLimitError,
 } from './errors';
-
-// Utilities
-export { BranchContext, TableQuery } from './client/branch';

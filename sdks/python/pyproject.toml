@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "heliosdb"
-version = "3.0.0"
-description = "Official Python SDK for HeliosDB - AI-native embedded database"
+version = "4.0.0"
+description = "Official Python SDK for HeliosDB - AI-native embedded database, Proxy, and CodeKB-MCP"
 readme = "README.md"
 license = "Apache-2.0"
 authors = [
@@ -49,6 +49,7 @@ numpy = ["numpy>=1.24.0"]
 langchain = ["langchain-core>=0.1.0"]
 llamaindex = ["llama-index-core>=0.10.0"]
 embeddings = ["sentence-transformers>=2.2.0"]
+sqlite = ["heliosdb-sqlite>=3.2.0"]
 all = [
     "pandas>=2.0.0",
     "pyarrow>=14.0.0",

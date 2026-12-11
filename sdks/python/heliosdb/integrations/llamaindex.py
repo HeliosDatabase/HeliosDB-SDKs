@@ -256,12 +256,13 @@ class HeliosDBLlamaVectorStore(VectorStore if LLAMAINDEX_AVAILABLE else object):
         ids = []
 
         for result in results:
-            text = result.metadata.pop("text", "")
-            node_id = result.metadata.pop("node_id", result.id)
+            meta = dict(result.metadata or {})
+            text = meta.pop("text", "")
+            node_id = meta.pop("node_id", result.id)
 
             # Remove relationship metadata
             metadata = {
-                k: v for k, v in result.metadata.items()
+                k: v for k, v in meta.items()
                 if not k.startswith("rel_")
             }
 
@@ -279,3 +280,37 @@ class HeliosDBLlamaVectorStore(VectorStore if LLAMAINDEX_AVAILABLE else object):
             similarities=similarities,
             ids=ids,
         )
+
+
+class HeliosDBCodeKBRetriever:
+    """LlamaIndex-friendly CodeKB-MCP v0.3.0 retriever returning TextNode results."""
+
+    def __init__(
+        self,
+        endpoint_url: str = "http://127.0.0.1:8765/mcp",
+        *,
+        api_key: Optional[str] = None,
+        bearer_token: Optional[str] = None,
+        max_results: int = 8,
+    ) -> None:
+        _check_llamaindex()
+        from heliosdb.mcp import CodeKBClient
+
+        self._kb = CodeKBClient(endpoint_url, api_key=api_key, bearer_token=bearer_token)
+        self._max_results = max_results
+
+    def retrieve_nodes(self, query: str) -> List[TextNode]:
+        card = self._kb.ask(query)
+        nodes: List[TextNode] = []
+        for idx, ev in enumerate(card.evidence[: self._max_results]):
+            snippet = ev.get("snippet") or ev.get("content") or card.text
+            nodes.append(
+                TextNode(
+                    text=str(snippet),
+                    id_=str(ev.get("id") or f"codekb-{idx}"),
+                    metadata={**ev, "summary": card.text},
+                )
+            )
+        if not nodes and card.text:
+            nodes.append(TextNode(text=card.text, id_="codekb-answer", metadata={"citations": card.citations}))
+        return nodes

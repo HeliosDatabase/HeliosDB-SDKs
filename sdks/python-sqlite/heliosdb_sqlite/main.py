@@ -1423,6 +1423,14 @@ class Connection:
             or os.environ.get('HELIOSDB_SQLITE_BACKEND')
             or 'auto'
         ).lower()
+        db_lower = str(database).lower()
+        self._read_only: bool = bool(
+            kwargs.get('read_only', False)
+            or (uri and 'mode=ro' in db_lower)
+        )
+        self._current_branch: str = str(kwargs.get('branch', 'main'))
+        self._tenant_id: Optional[str] = kwargs.get('tenant')
+        self._resume_token: Optional[str] = kwargs.get('resume_token')
 
         # Initialize HeliosDB connection based on mode. As in sqlite3, no
         # transaction is open yet: one starts implicitly before the first
@@ -1495,7 +1503,9 @@ class Connection:
             if module is not None:
                 path = None if self.database == ':memory:' else self._embedded_data_dir()
                 try:
-                    self._backend = _embedded.EmbeddedBackend(module, path, self.timeout)
+                    self._backend = _embedded.EmbeddedBackend(
+                        module, path, self.timeout, read_only=self._read_only
+                    )
                 except Exception as e:
                     raise OperationalError(f"unable to open database: {e}") from None
                 return
@@ -2727,16 +2737,92 @@ class Connection:
 
     def iterdump(self) -> Iterator[str]:
         """
-        Iterate over SQL dump of database.
+        Iterate over SQL statements to recreate database schema and table contents.
 
-        Returns:
-            Iterator of SQL statements
+        Yields:
+            SQL statement strings wrapped in a transaction block.
         """
-        # Execute .dump equivalent
+        def _quote_ident(name: str) -> str:
+            return '"' + str(name).replace('"', '""') + '"'
+
+        def _sql_literal(value: Any) -> str:
+            if value is None:
+                return 'NULL'
+            if isinstance(value, bool):
+                return '1' if value else '0'
+            if isinstance(value, int):
+                return str(value)
+            if isinstance(value, float):
+                return repr(value)
+            if isinstance(value, (bytes, bytearray, memoryview)):
+                return "X'" + bytes(value).hex() + "'"
+            return "'" + str(value).replace("'", "''") + "'"
+
         cursor = self.cursor()
-        cursor.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL")
-        for row in cursor:
-            yield row[0] + ';'
+        tables: List[str] = []
+        try:
+            cursor.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = 'public' AND table_type = 'BASE TABLE' "
+                "ORDER BY table_name"
+            )
+            tables = [
+                str(r[0]) for r in cursor.fetchall()
+                if not str(r[0]).startswith('heliosdb_sqlite_')
+            ]
+        except Exception:
+            try:
+                cursor.execute(
+                    "SELECT name FROM sqlite_master "
+                    "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
+                    "AND name NOT LIKE 'heliosdb_sqlite_%' ORDER BY name"
+                )
+                tables = [str(r[0]) for r in cursor.fetchall()]
+            except Exception:
+                tables = []
+
+        yield 'BEGIN TRANSACTION;'
+        for table in tables:
+            q_table = _quote_ident(table)
+            col_defs: List[str] = []
+            try:
+                cursor.execute(f"PRAGMA table_info({q_table})")
+                pragma_rows = cursor.fetchall()
+            except Exception:
+                pragma_rows = []
+            if pragma_rows:
+                pk_cols = [row for row in pragma_rows if len(row) > 5 and row[5]]
+                for row in pragma_rows:
+                    col_name = _quote_ident(row[1])
+                    col_type = str(row[2] or 'TEXT')
+                    parts = [col_name, col_type]
+                    if len(pk_cols) == 1 and len(row) > 5 and row[5]:
+                        parts.append('PRIMARY KEY')
+                    elif len(row) > 3 and row[3]:
+                        parts.append('NOT NULL')
+                    if len(row) > 4 and row[4] is not None:
+                        parts.append(f"DEFAULT {row[4]}")
+                    col_defs.append(' '.join(parts))
+            else:
+                cursor.execute(
+                    "SELECT column_name, data_type, is_nullable "
+                    "FROM information_schema.columns WHERE table_name = ? "
+                    "ORDER BY ordinal_position",
+                    (table,),
+                )
+                for col_name, data_type, is_nullable in cursor.fetchall():
+                    parts = [_quote_ident(col_name), str(data_type or 'TEXT').upper()]
+                    if str(is_nullable).upper() == 'NO':
+                        parts.append('NOT NULL')
+                    col_defs.append(' '.join(parts))
+            if col_defs:
+                yield f"CREATE TABLE {q_table} ({', '.join(col_defs)});"
+
+            cursor.execute(f"SELECT * FROM {q_table}")
+            for row in cursor.fetchall():
+                vals = ', '.join(_sql_literal(v) for v in row)
+                yield f"INSERT INTO {q_table} VALUES({vals});"
+        yield 'COMMIT;'
 
     def backup(self, target: 'Connection', pages: int = -1, progress: Optional[Callable] = None) -> None:
         """
@@ -2845,15 +2931,47 @@ class Connection:
         sql = f"CREATE DATABASE BRANCH {branch_name} FROM {from_branch} AS OF NOW;"
         self.execute(sql)
 
+    @property
+    def current_branch(self) -> str:
+        """Return currently active branch name for this connection."""
+        return self._current_branch
+
     def switch_branch(self, branch_name: str) -> None:
         """
-        Switch to different database branch.
+        Switch session to another database branch using USE BRANCH.
 
         Args:
-            branch_name: Target branch name
+            branch_name: Target branch name ('main' switches back to default)
         """
-        # Note: Branch switching in HeliosDB may require reconnection
-        raise NotSupportedError("Branch switching requires creating new connection")
+        cleaned = (branch_name or '').strip()
+        if not cleaned or any(ch in cleaned for ch in (';', '\n', '\r', "'", '"')):
+            raise ProgrammingError(f"Invalid branch name: {branch_name!r}")
+        self.execute(f"USE BRANCH {cleaned}")
+        self._current_branch = cleaned
+        self._decltype_cache.clear()
+        self._lastrowid_pk_cache.clear()
+        self._shape_cache.clear()
+        self._layout_cache.clear()
+        if self._backend is not None:
+            self._backend._columns_cache.clear()
+
+    def pipe_query(self, pipe_sql: str, parameters: Union[Tuple, Dict] = ()) -> List[Tuple]:
+        """Execute a HeliosDB Nano v5 pipe-syntax query (e.g. 'FROM t |> WHERE ...') and fetch rows."""
+        cursor = self.cursor()
+        cursor.execute(pipe_sql, parameters)
+        return cursor.fetchall()
+
+    def set_tenant(self, tenant_id: str) -> None:
+        """Store tenant ID metadata for HeliosDB Proxy multi-tenant routing."""
+        self._tenant_id = tenant_id
+
+    def get_resume_token(self) -> Optional[str]:
+        """Return last captured HeliosDB Proxy RYW resume token."""
+        return self._resume_token
+
+    def set_resume_token(self, token: str) -> None:
+        """Update HeliosDB Proxy RYW resume token."""
+        self._resume_token = token
 
 
 # ============================================================================

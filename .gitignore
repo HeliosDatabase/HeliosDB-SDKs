@@ -35,3 +35,5 @@ Thumbs.db
 *.key
 credentials*
 secrets*
+!integrations/n8n/src/credentials/
+!integrations/n8n/src/credentials/**

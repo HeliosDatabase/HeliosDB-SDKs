@@ -126,6 +126,27 @@ Available tools for function calling:
 | `heliosdb_create_branch` | Create database branch |
 | `heliosdb_query_at` | Time-travel queries |
 
+#### Proxy (`HeliosDBProxyTools`)
+
+Target HeliosDB Proxy (`:9093/sql`) with automatic causal `X-Helios-Resume-Token` Read-Your-Writes tracking and tenant headers:
+
+| Tool | Description |
+|------|-------------|
+| `heliosdb_proxy_sql` | Execute SQL through `POST /sql` (`{"query", "params"}`) with `tenant_id` and `resume_token` |
+
+#### CodeKB-MCP v0.3.0 (`HeliosDBCodeKBTools`)
+
+Target CodeKB-MCP (`:8765/mcp`) via the unified `helios` Streamable HTTP JSON-RPC gateway:
+
+| Tool | Description |
+|------|-------------|
+| `heliosdb_codekb_ask` | Natural-language codebase Q&A (`ask`, `question`) |
+| `heliosdb_codekb_repo_summary` | Repository PageRank file/symbol overview (`repo_summary`) |
+| `heliosdb_codekb_symbol_card` | Symbol definition, signature, callers, and callees (`symbol_card`) |
+| `heliosdb_codekb_file_lookup` | Path and filename lookup (`file_lookup`) |
+| `heliosdb_codekb_semantic_filter` | Semantic search over indexed code symbols (`semantic_filter`) |
+| `heliosdb_codekb_list_actions` | Inspect full `helios` gateway action catalogue (`list_actions`) |
+
 ### Memory Management
 
 #### AgentMemoryManager
@@ -178,6 +199,9 @@ await knowledge.remember("Python was created by Guido van Rossum.")
 
 # Recall relevant facts
 facts = await knowledge.recall("European capitals")
+
+# Delete stale facts by vector ID
+deleted = await knowledge.forget(fact_id)
 ```
 
 ### Retrievers
@@ -345,6 +369,10 @@ await client.merge_branch("feature", "main")
 
 # Time-travel
 result = await client.query_at("SELECT * FROM users", "2024-01-01T00:00:00Z")
+
+# Proxy HTTP SQL (:9093/sql with RYW token) and CodeKB-MCP (:8765/mcp)
+proxy_res = await client.proxy_sql("SELECT 1")
+card = await client.codekb_call("ask", question="How are shard slots computed?")
 ```
 
 ## Requirements

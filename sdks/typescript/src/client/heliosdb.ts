@@ -1,71 +1,188 @@
 /**
- * HeliosDB main client
+ * HeliosDB main client (Nano v5, Hrana v2, PostgREST BaaS)
  */
 
-import { request } from 'undici';
 import {
-  QueryResult,
-  Column,
-  TableInfo,
-  TableSchema,
+  ActiveQuery,
   Branch,
+  BranchDiff,
+  Column,
+  CreateBranchOptions,
+  Document,
+  DocumentChunk,
+  DocumentSearchResult,
+  ExecuteResult,
   HealthStatus,
   InferredSchema,
-  QueryOptions,
   InsertOptions,
-  CreateBranchOptions,
+  MergeConflict,
+  MergeResult,
+  QueryOptions,
+  QueryResult,
+  ReadyStatus,
+  SchemaDiff,
+  TableDataPage,
+  TableInfo,
+  TableSchema,
   TimeTravelOptions,
+  VersionInfo,
 } from '../types';
 import { createErrorFromResponse, ValidationError } from '../errors';
 import { VectorStore, VectorStoreConfig } from '../vector/store';
 import { AgentMemory } from '../memory/agent-memory';
-import { BranchContext, TableQuery } from './branch';
+import { BranchContext, normalizeMergeStrategy, TableQuery } from './branch';
 import { QueryBuilder } from './query-builder';
 import { AuthClient } from '../auth/index';
+import { PipelineTx } from '../hrana/index';
 import { RealtimeChannel } from '../realtime/index';
 
-/**
- * Configuration for HeliosDB client
- */
 export interface HeliosDBConfig {
-  /** Server URL */
   url: string;
-  /** API key for authentication */
-  apiKey?: string;
-  /** JWT token for authentication */
-  jwtToken?: string;
-  /** Connection timeout in ms */
-  connectTimeout?: number;
-  /** Read timeout in ms */
-  readTimeout?: number;
-  /** Default branch */
-  defaultBranch?: string;
-  /** Extra headers */
-  headers?: Record<string, string>;
+  apiKey?: string | undefined;
+  jwtToken?: string | undefined;
+  username?: string | undefined;
+  password?: string | undefined;
+  connectTimeout?: number | undefined;
+  readTimeout?: number | undefined;
+  defaultBranch?: string | undefined;
+  headers?: Record<string, string> | undefined;
+  fetch?: typeof fetch | undefined;
 }
 
-/**
- * Internal query result implementation
- */
+export type TaggedQueryParam =
+  | { type: 'null' }
+  | { type: 'boolean'; value: boolean }
+  | { type: 'int4'; value: number }
+  | { type: 'int8'; value: number | string }
+  | { type: 'float8'; value: number }
+  | { type: 'string'; value: string }
+  | { type: 'json'; value: unknown };
+
+export function encodeQueryParam(value: unknown): TaggedQueryParam {
+  if (value === null || value === undefined) return { type: 'null' };
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    'type' in value &&
+    typeof (value as { type: unknown }).type === 'string'
+  ) {
+    return value as TaggedQueryParam;
+  }
+  if (typeof value === 'boolean') return { type: 'boolean', value };
+  if (typeof value === 'bigint') {
+    const num = Number(value);
+    if (value >= -2147483648n && value <= 2147483647n) {
+      return { type: 'int4', value: num };
+    }
+    return { type: 'int8', value: num };
+  }
+  if (typeof value === 'number') {
+    if (Number.isInteger(value)) {
+      if (value >= -2147483648 && value <= 2147483647) {
+        return { type: 'int4', value };
+      }
+      return { type: 'int8', value };
+    }
+    return { type: 'float8', value };
+  }
+  if (typeof value === 'string') return { type: 'string', value };
+  if (value instanceof Date) return { type: 'string', value: value.toISOString() };
+  return { type: 'json', value };
+}
+
+function hasAsOfOutsideQuotes(sql: string): boolean {
+  let inSingle = false;
+  let inDouble = false;
+  let cleaned = '';
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i]!;
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      cleaned += ' ';
+    } else if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      cleaned += ' ';
+    } else if (inSingle || inDouble) {
+      cleaned += ' ';
+    } else {
+      cleaned += ch;
+    }
+  }
+  return /\bAS\s+OF\b/i.test(cleaned);
+}
+
+export function injectAsOfTimestamp(sql: string, timestamp: string): string {
+  if (hasAsOfOutsideQuotes(sql)) return sql;
+  const escaped = timestamp.replace(/'/g, "''");
+  let inSingle = false;
+  let inDouble = false;
+  let masked = '';
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i]!;
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      masked += ' ';
+    } else if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      masked += ' ';
+    } else if (inSingle || inDouble) {
+      masked += ' ';
+    } else {
+      masked += ch;
+    }
+  }
+  const match = /\bFROM\s+([A-Za-z_][A-Za-z0-9_."]*|"[^"]+"(?:\."[^"]+")?)/i.exec(masked);
+  if (!match || match.index === undefined) return sql;
+  const endIdx = match.index + match[0].length;
+  return `${sql.slice(0, endIdx)} AS OF TIMESTAMP '${escaped}'${sql.slice(endIdx)}`;
+}
+
 class QueryResultImpl<T = Record<string, unknown>> implements QueryResult<T> {
   columns: Column[];
+  columnTypes: string[];
   rows: unknown[][];
   rowCount: number;
   executionTimeMs: number;
+  private readonly rawDictRows?: Record<string, unknown>[];
 
   constructor(data: {
-    columns: Column[];
-    rows: unknown[][];
-    row_count: number;
-    execution_time_ms: number;
+    columns?: Array<string | Column>;
+    column_types?: string[];
+    rows?: unknown[];
+    row_count?: number;
+    execution_time_ms?: number;
   }) {
-    this.columns = data.columns;
-    this.rows = data.rows;
-    this.rowCount = data.row_count;
-    this.executionTimeMs = data.execution_time_ms;
+    const rawCols = data.columns ?? [];
+    const rawTypes = data.column_types ?? [];
+    this.columns = rawCols.map((c, idx) =>
+      typeof c === 'string'
+        ? { name: c, type: rawTypes[idx] ?? 'text' }
+        : c
+    );
+    this.columnTypes = this.columns.map((c) => c.type);
+
+    const rawRows = data.rows ?? [];
+    if (rawRows.length > 0 && rawRows[0] !== null && !Array.isArray(rawRows[0]) && typeof rawRows[0] === 'object') {
+      const dicts = rawRows as Record<string, unknown>[];
+      this.rawDictRows = dicts;
+      if (this.columns.length === 0) {
+        const firstKeys = Object.keys(dicts[0]!);
+        this.columns = firstKeys.map((name) => ({ name, type: 'text' }));
+        this.columnTypes = firstKeys.map(() => 'text');
+      }
+      const names = this.columns.map((c) => c.name);
+      this.rows = dicts.map((d) => names.map((name) => d[name]));
+    } else {
+      this.rows = rawRows as unknown[][];
+    }
+    this.rowCount = data.row_count ?? this.rows.length;
+    this.executionTimeMs = data.execution_time_ms ?? 0;
   }
 
   toObjects(): T[] {
+    if (this.rawDictRows) {
+      return this.rawDictRows.map((d) => ({ ...d })) as T[];
+    }
     const colNames = this.columns.map((c) => c.name);
     return this.rows.map((row) => {
       const obj: Record<string, unknown> = {};
@@ -77,255 +194,365 @@ class QueryResultImpl<T = Record<string, unknown>> implements QueryResult<T> {
   }
 }
 
-/**
- * HeliosDB client for interacting with HeliosDB
- *
- * @example
- * ```typescript
- * const db = new HeliosDB({
- *   url: 'http://localhost:8080',
- *   apiKey: 'your-api-key'
- * });
- *
- * // Execute queries
- * const result = await db.query('SELECT * FROM users');
- * console.log(result.toObjects());
- *
- * // Vector operations
- * const store = db.vectorStore('embeddings', { dimension: 1536 });
- * await store.upsert([{ id: 'doc1', vector: [...], metadata: {} }]);
- * ```
- */
 export class HeliosDB {
-  private readonly config: Required<
-    Pick<HeliosDBConfig, 'url' | 'connectTimeout' | 'readTimeout' | 'defaultBranch'>
-  > &
-    HeliosDBConfig;
+  private readonly url: string;
+  private readonly apiKey?: string;
+  private readonly jwtToken?: string;
+  private readonly username?: string;
+  private readonly password?: string;
+  private readonly readTimeout: number;
+  private readonly defaultBranch: string;
+  private readonly extraHeaders: Record<string, string>;
+  private readonly fetchImpl: typeof fetch;
 
   constructor(config: HeliosDBConfig) {
-    this.config = {
-      ...config,
-      url: config.url.replace(/\/$/, ''),
-      connectTimeout: config.connectTimeout ?? 10000,
-      readTimeout: config.readTimeout ?? 30000,
-      defaultBranch: config.defaultBranch ?? 'main',
-    };
+    let normalized = config.url.replace(/\/$/, '');
+    if (normalized.toLowerCase().startsWith('heliosdb://')) {
+      normalized = 'http://' + normalized.slice('heliosdb://'.length);
+    }
+    this.url = normalized;
+    if (config.apiKey !== undefined) this.apiKey = config.apiKey;
+    if (config.jwtToken !== undefined) this.jwtToken = config.jwtToken;
+    if (config.username !== undefined) this.username = config.username;
+    if (config.password !== undefined) this.password = config.password;
+    this.readTimeout = config.readTimeout ?? 30000;
+    this.defaultBranch = config.defaultBranch ?? 'main';
+    this.extraHeaders = config.headers ?? {};
+    this.fetchImpl = config.fetch ?? globalThis.fetch;
   }
 
-  /**
-   * Create client from environment variables
-   */
   static fromEnv(): HeliosDB {
-    const url = process.env.HELIOSDB_URL ?? 'http://localhost:8080';
-    const apiKey = process.env.HELIOSDB_API_KEY;
-    const jwtToken = process.env.HELIOSDB_JWT_TOKEN;
-    const defaultBranch = process.env.HELIOSDB_DEFAULT_BRANCH ?? 'main';
-
-    return new HeliosDB({ url, apiKey, jwtToken, defaultBranch });
+    const cfg: HeliosDBConfig = {
+      url: process.env.HELIOSDB_URL ?? 'http://localhost:8080',
+      defaultBranch: process.env.HELIOSDB_DEFAULT_BRANCH ?? 'main',
+    };
+    if (process.env.HELIOSDB_API_KEY) cfg.apiKey = process.env.HELIOSDB_API_KEY;
+    if (process.env.HELIOSDB_JWT_TOKEN) cfg.jwtToken = process.env.HELIOSDB_JWT_TOKEN;
+    if (process.env.HELIOSDB_USERNAME) cfg.username = process.env.HELIOSDB_USERNAME;
+    if (process.env.HELIOSDB_PASSWORD) cfg.password = process.env.HELIOSDB_PASSWORD;
+    return new HeliosDB(cfg);
   }
 
-  /**
-   * Build request headers
-   */
-  private buildHeaders(): Record<string, string> {
+  private buildHeaders(baas = false): Record<string, string> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      'User-Agent': 'heliosdb-typescript/2.6.0',
+      'User-Agent': 'heliosdb-typescript/4.0.0',
     };
 
-    if (this.config.apiKey) {
-      headers['X-API-Key'] = this.config.apiKey;
-    }
-    if (this.config.jwtToken) {
-      headers['Authorization'] = `Bearer ${this.config.jwtToken}`;
+    const hasBasic = Boolean(this.username);
+    const hasBearer = Boolean(this.jwtToken);
+    if (hasBasic) {
+      const encoded = Buffer.from(`${this.username}:${this.password ?? ''}`, 'utf-8').toString('base64');
+      if (hasBearer) {
+        headers['X-HeliosDB-Authorization'] = `Basic ${encoded}`;
+        headers['Authorization'] = `Bearer ${this.jwtToken}`;
+      } else {
+        headers['Authorization'] = `Basic ${encoded}`;
+      }
+    } else if (hasBearer) {
+      headers['Authorization'] = `Bearer ${this.jwtToken}`;
     }
 
-    return { ...headers, ...this.config.headers };
+    if (this.apiKey) {
+      headers['X-API-Key'] = this.apiKey;
+      if (baas) {
+        headers['apikey'] = this.apiKey;
+      }
+    }
+
+    return { ...headers, ...this.extraHeaders };
   }
 
-  /**
-   * Make HTTP request
-   */
   private async request<T>(
     method: string,
     path: string,
     body?: unknown,
-    params?: Record<string, string>
+    params?: Record<string, string>,
+    baas = false
   ): Promise<T> {
-    let url = `${this.config.url}${path}`;
-
+    let url = `${this.url}${path}`;
     if (params) {
-      const searchParams = new URLSearchParams(params);
-      url += `?${searchParams.toString()}`;
+      const sp = new URLSearchParams(params);
+      const qs = sp.toString();
+      if (qs) url += `?${qs}`;
     }
 
-    const response = await request(url, {
+    const init: RequestInit = {
       method,
-      headers: this.buildHeaders(),
-      body: body ? JSON.stringify(body) : undefined,
-      bodyTimeout: this.config.readTimeout,
-      headersTimeout: this.config.connectTimeout,
-    });
-
-    const data = (await response.body.json()) as Record<string, unknown>;
-
-    if (response.statusCode >= 400) {
-      throw createErrorFromResponse(response.statusCode, data);
+      headers: this.buildHeaders(baas),
+      signal: AbortSignal.timeout(this.readTimeout),
+    };
+    if (body !== undefined) {
+      init.body = JSON.stringify(body);
     }
 
+    const response = await this.fetchImpl(url, init);
+    if (response.status === 204) {
+      return {} as T;
+    }
+
+    const text = await response.text();
+    let data: Record<string, unknown> = {};
+    if (text) {
+      try {
+        data = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        data = { message: text };
+      }
+    }
+
+    if (response.status >= 400) {
+      throw createErrorFromResponse(response.status, data);
+    }
     return data as T;
   }
 
   // ==========================================================================
-  // Health & Info
+  // Health, Ready, Version
   // ==========================================================================
 
-  /**
-   * Check server health
-   */
   async health(): Promise<HealthStatus> {
     const data = await this.request<{
-      status: 'healthy' | 'degraded' | 'unhealthy';
-      version: string;
-      uptime_seconds: number;
+      status: string;
+      version?: string;
+      uptime_seconds?: number;
+      identity?: Record<string, unknown>;
     }>('GET', '/health');
 
-    return {
+    const res: HealthStatus = {
       status: data.status,
+      version: data.version ?? '',
+      uptimeSeconds: data.uptime_seconds ?? 0,
+    };
+    if (data.identity !== undefined) res.identity = data.identity;
+    return res;
+  }
+
+  async ready(): Promise<ReadyStatus> {
+    const data = await this.request<{ ready: boolean; identity?: Record<string, unknown> }>('GET', '/ready');
+    const out: ReadyStatus = { ready: Boolean(data.ready) };
+    if (data.identity !== undefined) out.identity = data.identity;
+    return out;
+  }
+
+  async version(): Promise<VersionInfo> {
+    const data = await this.request<{ name: string; version: string; api_version: string }>('GET', '/version');
+    return {
+      name: data.name,
       version: data.version,
-      uptimeSeconds: data.uptime_seconds,
+      apiVersion: data.api_version,
     };
   }
 
   // ==========================================================================
-  // Query Execution
+  // Query & Execute
   // ==========================================================================
 
-  /**
-   * Execute a SQL query
-   *
-   * @param sql - SQL query string
-   * @param params - Query parameters
-   * @param options - Query options
-   * @returns Query results
-   *
-   * @example
-   * ```typescript
-   * const result = await db.query<User>(
-   *   'SELECT * FROM users WHERE active = $1',
-   *   [true]
-   * );
-   * for (const user of result.toObjects()) {
-   *   console.log(user.name);
-   * }
-   * ```
-   */
   async query<T = Record<string, unknown>>(
     sql: string,
     params?: unknown[],
     options?: QueryOptions
   ): Promise<QueryResult<T>> {
-    const branch = options?.branch ?? this.config.defaultBranch;
+    const branch = options?.branch ?? this.defaultBranch;
+    const effectiveSql = options?.asOf ? injectAsOfTimestamp(sql, options.asOf) : sql;
+    const body: Record<string, unknown> = {
+      sql: effectiveSql,
+      params: (params ?? []).map(encodeQueryParam),
+    };
+    if (options?.timeoutMs !== undefined) body.timeout_ms = options.timeoutMs;
+    if (options?.mode !== undefined) body.mode = options.mode;
 
     const data = await this.request<{
-      columns: Column[];
-      rows: unknown[][];
-      row_count: number;
-      execution_time_ms: number;
-    }>('POST', `/v1/branches/${branch}/query`, {
-      sql,
-      params: params ?? [],
-      timeout_ms: options?.timeoutMs ?? 30000,
-      mode: options?.mode ?? 'normal',
-    });
+      columns?: Array<string | Column>;
+      column_types?: string[];
+      rows?: unknown[];
+      row_count?: number;
+      execution_time_ms?: number;
+    }>('POST', `/v1/branches/${branch}/query`, body);
 
     return new QueryResultImpl<T>(data);
   }
 
-  /**
-   * Execute a SQL statement (INSERT, UPDATE, DELETE)
-   *
-   * @param sql - SQL statement
-   * @param params - Query parameters
-   * @param options - Query options
-   * @returns Number of affected rows
-   */
+  async executeResult(sql: string, params?: unknown[], options?: QueryOptions): Promise<ExecuteResult> {
+    const branch = options?.branch ?? this.defaultBranch;
+    const body: Record<string, unknown> = {
+      sql,
+      params: (params ?? []).map(encodeQueryParam),
+    };
+    if (options?.timeoutMs !== undefined) body.timeout_ms = options.timeoutMs;
+
+    const data = await this.request<{
+      statement_type?: string;
+      affected_rows?: number;
+      execution_time_ms?: number;
+      message?: string;
+    }>('POST', `/v1/branches/${branch}/execute`, body);
+
+    const out: ExecuteResult = {
+      statementType: data.statement_type ?? 'OTHER',
+      affectedRows: data.affected_rows ?? 0,
+      executionTimeMs: data.execution_time_ms ?? 0,
+    };
+    if (data.message !== undefined) out.message = data.message;
+    return out;
+  }
+
   async execute(sql: string, params?: unknown[], options?: QueryOptions): Promise<number> {
-    const result = await this.query(sql, params, options);
-    return result.rowCount;
+    const res = await this.executeResult(sql, params, options);
+    return res.affectedRows;
+  }
+
+  async queryDatabase<T = Record<string, unknown>>(
+    database: string,
+    sql: string,
+    params?: unknown[],
+    options?: QueryOptions
+  ): Promise<QueryResult<T>> {
+    const effectiveSql = options?.asOf ? injectAsOfTimestamp(sql, options.asOf) : sql;
+    const body: Record<string, unknown> = {
+      sql: effectiveSql,
+      params: (params ?? []).map(encodeQueryParam),
+    };
+    if (options?.timeoutMs !== undefined) body.timeout_ms = options.timeoutMs;
+
+    const data = await this.request<{
+      columns?: Array<string | Column>;
+      column_types?: string[];
+      rows?: unknown[];
+      row_count?: number;
+      execution_time_ms?: number;
+    }>('POST', `/v1/databases/${database}/query`, body);
+    return new QueryResultImpl<T>(data);
+  }
+
+  async executeDatabase(database: string, sql: string, params?: unknown[], options?: QueryOptions): Promise<ExecuteResult> {
+    const body: Record<string, unknown> = {
+      sql,
+      params: (params ?? []).map(encodeQueryParam),
+    };
+    if (options?.timeoutMs !== undefined) body.timeout_ms = options.timeoutMs;
+    const data = await this.request<{
+      statement_type?: string;
+      affected_rows?: number;
+      execution_time_ms?: number;
+      message?: string;
+    }>('POST', `/v1/databases/${database}/execute`, body);
+    const out: ExecuteResult = {
+      statementType: data.statement_type ?? 'OTHER',
+      affectedRows: data.affected_rows ?? 0,
+      executionTimeMs: data.execution_time_ms ?? 0,
+    };
+    if (data.message !== undefined) out.message = data.message;
+    return out;
+  }
+
+  async timeTravelQuery<T = Record<string, unknown>>(
+    sql: string,
+    timestamp: string,
+    params?: unknown[],
+    options?: TimeTravelOptions
+  ): Promise<QueryResult<T>> {
+    const qOpts: QueryOptions = { asOf: timestamp };
+    if (options?.branch !== undefined) qOpts.branch = options.branch;
+    return this.query<T>(sql, params, qOpts);
+  }
+
+  // ==========================================================================
+  // Hrana v2 Pipelines & BaaS
+  // ==========================================================================
+
+  pipelineTx(branch?: string): PipelineTx {
+    return new PipelineTx(this.url, this.buildHeaders(), branch ?? this.defaultBranch);
+  }
+
+  from(table: string): QueryBuilder {
+    return new QueryBuilder(table, this.url, this.apiKey ?? '', this.fetchImpl);
+  }
+
+  async rpc<T = unknown>(fnName: string, params?: Record<string, unknown>): Promise<T> {
+    return this.request<T>('POST', `/rest/v1/rpc/${fnName}`, params ?? {}, undefined, true);
+  }
+
+  get auth(): AuthClient {
+    return new AuthClient(this.url, this.apiKey ?? '', this.fetchImpl);
+  }
+
+  channel(topic: string): RealtimeChannel {
+    const wsUrl = this.url.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
+    const params = new URLSearchParams();
+    if (this.jwtToken) params.set('token', this.jwtToken);
+    if (this.apiKey) params.set('apikey', this.apiKey);
+    const qs = params.toString();
+    return new RealtimeChannel(`${wsUrl}/realtime/v1/websocket${qs ? `?${qs}` : ''}`, topic);
   }
 
   // ==========================================================================
   // Branch Management
   // ==========================================================================
 
-  /**
-   * List all branches
-   */
-  async listBranches(): Promise<Branch[]> {
-    const data = await this.request<{
-      branches: Array<{
-        name: string;
-        parent: string | null;
-        created_at: string;
-        commit_count: number;
-      }>;
-    }>('GET', '/v1/branches');
-
-    return data.branches.map((b) => ({
+  private mapBranch(b: {
+    name: string;
+    branch_id?: string | number;
+    parent?: string | null;
+    parent_id?: string | number | null;
+    created_at?: number | string;
+    commit_count?: number;
+    stats?: {
+      modified_keys?: number;
+      storage_bytes?: number;
+      commit_count?: number;
+      last_modified?: number;
+    };
+  }): Branch {
+    const createdMs =
+      typeof b.created_at === 'number'
+        ? b.created_at < 1e12
+          ? b.created_at * 1000
+          : b.created_at
+        : Date.parse(String(b.created_at ?? Date.now()));
+    const out: Branch = {
       name: b.name,
-      parent: b.parent,
-      createdAt: new Date(b.created_at),
-      commitCount: b.commit_count,
-    }));
+      parent: b.parent ?? null,
+      createdAt: new Date(createdMs),
+      commitCount: b.commit_count ?? b.stats?.commit_count ?? 0,
+    };
+    if (b.branch_id !== undefined) out.branchId = b.branch_id;
+    if (b.parent_id !== undefined) out.parentId = b.parent_id;
+    if (b.stats !== undefined) {
+      out.stats = {
+        modifiedKeys: b.stats.modified_keys ?? 0,
+        storageBytes: b.stats.storage_bytes ?? 0,
+        commitCount: b.stats.commit_count ?? 0,
+      };
+      if (b.stats.last_modified !== undefined) out.stats.lastModified = b.stats.last_modified;
+    }
+    return out;
   }
 
-  /**
-   * Get branch details
-   */
+  async listBranches(): Promise<Branch[]> {
+    const data = await this.request<{ branches?: Array<Parameters<HeliosDB['mapBranch']>[0]> }>('GET', '/v1/branches');
+    return (data.branches ?? []).map((b) => this.mapBranch(b));
+  }
+
   async getBranch(name: string): Promise<Branch> {
-    const data = await this.request<{
-      name: string;
-      parent: string | null;
-      created_at: string;
-      commit_count: number;
-    }>('GET', `/v1/branches/${name}`);
-
-    return {
-      name: data.name,
-      parent: data.parent,
-      createdAt: new Date(data.created_at),
-      commitCount: data.commit_count,
-    };
+    const data = await this.request<Parameters<HeliosDB['mapBranch']>[0]>('GET', `/v1/branches/${name}`);
+    return this.mapBranch(data);
   }
 
-  /**
-   * Create a new branch
-   */
   async createBranch(name: string, options?: CreateBranchOptions): Promise<Branch> {
-    const data = await this.request<{
-      name: string;
-      parent: string | null;
-      created_at: string;
-      commit_count: number;
-    }>('POST', '/v1/branches', {
+    const body: Record<string, unknown> = {
       name,
-      from_branch: options?.fromBranch ?? 'main',
-      at_timestamp: options?.atTimestamp,
-    });
-
-    return {
-      name: data.name,
-      parent: data.parent,
-      createdAt: new Date(data.created_at),
-      commitCount: data.commit_count,
+      parent: options?.fromBranch ?? 'main',
     };
+    if (options?.snapshotId !== undefined) body.snapshot_id = options.snapshotId;
+    if (options?.atTimestamp !== undefined) body.at_timestamp = options.atTimestamp;
+    if (options?.options !== undefined) body.options = options.options;
+
+    const data = await this.request<Parameters<HeliosDB['mapBranch']>[0]>('POST', '/v1/branches', body);
+    return this.mapBranch(data);
   }
 
-  /**
-   * Delete a branch
-   */
   async deleteBranch(name: string): Promise<void> {
     if (name === 'main') {
       throw new ValidationError('Cannot delete main branch');
@@ -333,17 +560,54 @@ export class HeliosDB {
     await this.request('DELETE', `/v1/branches/${name}`);
   }
 
-  /**
-   * Use a branch with automatic cleanup
-   *
-   * @example
-   * ```typescript
-   * await db.withBranch('experiment-1', async (branch) => {
-   *   await branch.execute("UPDATE config SET value = 'test'");
-   *   // Branch is auto-deleted on exit
-   * });
-   * ```
-   */
+  async mergeBranch(source: string, target = 'main', strategy = 'auto'): Promise<MergeResult> {
+    const data = await this.request<{
+      merge_timestamp?: number;
+      merged_keys?: number;
+      completed?: boolean;
+      success?: boolean;
+      message?: string;
+      conflicts?: Array<{
+        key?: string;
+        base_value?: unknown;
+        source_value?: unknown;
+        target_value?: unknown;
+        source_timestamp?: number;
+        target_timestamp?: number;
+      }>;
+    }>('POST', `/v1/branches/${source}/merge`, {
+      target,
+      strategy: normalizeMergeStrategy(strategy),
+    });
+
+    const conflicts: MergeConflict[] = (data.conflicts ?? []).map((c) => {
+      const mc: MergeConflict = { key: c.key ?? '' };
+      if (c.base_value !== undefined) mc.baseValue = c.base_value;
+      if (c.source_value !== undefined) mc.sourceValue = c.source_value;
+      if (c.target_value !== undefined) mc.targetValue = c.target_value;
+      if (c.source_timestamp !== undefined) mc.sourceTimestamp = c.source_timestamp;
+      if (c.target_timestamp !== undefined) mc.targetTimestamp = c.target_timestamp;
+      return mc;
+    });
+    const completed = data.completed ?? data.success ?? true;
+    const out: MergeResult = {
+      success: completed,
+      completed,
+      mergedKeys: data.merged_keys ?? 0,
+      conflicts,
+      changesApplied: data.merged_keys ?? 0,
+    };
+    if (data.merge_timestamp !== undefined) out.mergeTimestamp = data.merge_timestamp;
+    if (data.message !== undefined) out.message = data.message;
+    return out;
+  }
+
+  async diffBranch(source: string, target = 'main', table?: string): Promise<BranchDiff> {
+    const params: Record<string, string> = { target };
+    if (table !== undefined) params.table = table;
+    return this.request<BranchDiff>('GET', `/v1/branches/${source}/diff`, undefined, params);
+  }
+
   async withBranch<T>(
     name: string,
     fn: (branch: BranchContext) => Promise<T>,
@@ -351,10 +615,8 @@ export class HeliosDB {
   ): Promise<T> {
     const fromBranch = options?.fromBranch ?? 'main';
     const autoCleanup = options?.autoCleanup ?? true;
-
     await this.createBranch(name, { fromBranch });
     const ctx = new BranchContext(this, name, fromBranch);
-
     try {
       return await fn(ctx);
     } finally {
@@ -368,333 +630,354 @@ export class HeliosDB {
     }
   }
 
-  /**
-   * Get a branch accessor for fluent API
-   *
-   * @example
-   * ```typescript
-   * const users = await db.branches('main')
-   *   .table('users')
-   *   .select(['id', 'name'])
-   *   .where({ active: true })
-   *   .limit(10)
-   *   .execute();
-   * ```
-   */
   branches(name: string): BranchAccessor {
     return new BranchAccessor(this, name);
   }
 
   // ==========================================================================
-  // Table Operations
+  // Tables & Data (Nano v5 adapted paths /v1/:branch/tables*)
   // ==========================================================================
 
-  /**
-   * List tables in a branch
-   */
   async listTables(branch?: string): Promise<TableInfo[]> {
-    const b = branch ?? this.config.defaultBranch;
+    const b = branch ?? this.defaultBranch;
     const data = await this.request<{
-      tables: Array<{
-        name: string;
-        row_count: number;
-        size_bytes: number;
-        created_at: string;
-      }>;
-    }>('GET', `/v1/branches/${b}/tables`);
+      tables?: Array<{ name: string; column_count?: number; row_count?: number }>;
+    }>('GET', `/v1/${b}/tables`);
 
-    return data.tables.map((t) => ({
-      name: t.name,
-      rowCount: t.row_count,
-      sizeBytes: t.size_bytes,
-      createdAt: new Date(t.created_at),
-    }));
-  }
-
-  /**
-   * Get table schema
-   */
-  async getTableSchema(table: string, branch?: string): Promise<TableSchema> {
-    const b = branch ?? this.config.defaultBranch;
-    const data = await this.request<{
-      name: string;
-      columns: Array<{
-        name: string;
-        type: string;
-        nullable?: boolean;
-        default?: string;
-      }>;
-      primary_key: string[];
-      indexes: Array<{
-        name: string;
-        columns: string[];
-        type: string;
-        unique: boolean;
-      }>;
-    }>('GET', `/v1/branches/${b}/tables/${table}`);
-
-    return {
-      name: data.name,
-      columns: data.columns,
-      primaryKey: data.primary_key,
-      indexes: data.indexes.map((idx) => ({
-        name: idx.name,
-        columns: idx.columns,
-        type: idx.type as 'btree' | 'hash' | 'hnsw' | 'ivfflat',
-        unique: idx.unique,
-      })),
-    };
-  }
-
-  // ==========================================================================
-  // Data Operations
-  // ==========================================================================
-
-  /**
-   * Insert rows into a table
-   */
-  async insert(
-    table: string,
-    rows: Record<string, unknown>[],
-    options?: InsertOptions
-  ): Promise<number> {
-    const branch = options?.branch ?? this.config.defaultBranch;
-
-    const data = await this.request<{ inserted: number }>(
-      'POST',
-      `/v1/branches/${branch}/tables/${table}/data`,
-      {
-        rows,
-        on_conflict: options?.onConflict ?? 'error',
-      },
-      { auto_create: String(options?.autoCreate ?? false) }
-    );
-
-    return data.inserted;
-  }
-
-  /**
-   * Infer schema from data
-   */
-  async inferSchema(
-    data: Record<string, unknown>[],
-    tableName?: string
-  ): Promise<InferredSchema> {
-    const result = await this.request<{
-      inferred_schema: Record<string, string>;
-      create_sql: string;
-      confidence: number;
-    }>('POST', '/v1/schema/infer', {
-      data,
-      table_name: tableName ?? 'inferred',
+    return (data.tables ?? []).map((t) => {
+      const item: TableInfo = { name: t.name, columnCount: t.column_count ?? 0 };
+      if (t.row_count !== undefined) item.rowCount = t.row_count;
+      return item;
     });
+  }
+
+  async getTableData<T = Record<string, unknown>>(
+    table: string,
+    opts?: {
+      branch?: string;
+      filter?: string;
+      columns?: string;
+      page?: number;
+      limit?: number;
+      asOf?: string;
+      orderBy?: string;
+      includeTotal?: boolean;
+    }
+  ): Promise<TableDataPage<T>> {
+    const b = opts?.branch ?? this.defaultBranch;
+    const params: Record<string, string> = {};
+    if (opts?.filter !== undefined) params.filter = opts.filter;
+    if (opts?.columns !== undefined) params.columns = opts.columns;
+    if (opts?.page !== undefined) params.page = String(opts.page);
+    if (opts?.limit !== undefined) params.limit = String(opts.limit);
+    if (opts?.asOf !== undefined) params.as_of = opts.asOf;
+    if (opts?.orderBy !== undefined) params.order_by = opts.orderBy;
+    if (opts?.includeTotal !== undefined) params.include_total = String(opts.includeTotal);
+
+    const data = await this.request<{
+      columns?: Array<{ name: string; data_type?: string; nullable?: boolean; primary_key?: boolean }>;
+      rows?: T[];
+      pagination?: { page?: number; limit?: number; total?: number; has_more?: boolean };
+    }>('GET', `/v1/${b}/tables/${table}/data`, undefined, params);
+
+    const pagination: TableDataPage<T>['pagination'] = {
+      page: data.pagination?.page ?? 1,
+      limit: data.pagination?.limit ?? 100,
+      hasMore: data.pagination?.has_more ?? false,
+    };
+    if (data.pagination?.total !== undefined) pagination.total = data.pagination.total;
 
     return {
-      inferredSchema: result.inferred_schema,
-      createSql: result.create_sql,
-      confidence: result.confidence,
+      columns: (data.columns ?? []).map((c) => {
+        const col: Column = { name: c.name, type: c.data_type ?? 'text' };
+        if (c.nullable !== undefined) col.nullable = c.nullable;
+        if (c.primary_key !== undefined) col.primaryKey = c.primary_key;
+        return col;
+      }),
+      rows: data.rows ?? [],
+      pagination,
     };
   }
 
+  async getTableSchema(table: string, branch?: string): Promise<TableSchema> {
+    const pageOpts: Parameters<HeliosDB['getTableData']>[1] = { limit: 0, includeTotal: true };
+    if (branch !== undefined) pageOpts.branch = branch;
+    const page = await this.getTableData(table, pageOpts);
+    const out: TableSchema = {
+      name: table,
+      columns: page.columns.map((c) => {
+        const def: TableSchema['columns'][number] = { name: c.name, type: c.type };
+        if (c.nullable !== undefined) def.nullable = c.nullable;
+        if (c.primaryKey !== undefined) def.primaryKey = c.primaryKey;
+        return def;
+      }),
+      primaryKey: page.columns.filter((c) => c.primaryKey).map((c) => c.name),
+      indexes: [],
+    };
+    if (page.pagination.total !== undefined) out.rowCount = page.pagination.total;
+    return out;
+  }
+
+  async insert(table: string, rows: Record<string, unknown>[], options?: InsertOptions): Promise<number> {
+    const b = options?.branch ?? this.defaultBranch;
+    const body: Record<string, unknown> = { rows };
+    if (options?.returnIds !== undefined) body.return_ids = options.returnIds;
+    const data = await this.request<{ inserted?: number }>('POST', `/v1/${b}/tables/${table}/data`, body);
+    return data.inserted ?? rows.length;
+  }
+
+  async updateRows(
+    table: string,
+    values: Record<string, unknown>,
+    filter?: string,
+    branch?: string
+  ): Promise<number> {
+    const b = branch ?? this.defaultBranch;
+    const body: Record<string, unknown> = { values };
+    if (filter !== undefined) body.filter = filter;
+    const data = await this.request<{ updated?: number }>('PUT', `/v1/${b}/tables/${table}/data`, body);
+    return data.updated ?? 0;
+  }
+
+  async deleteRows(table: string, filter?: string, branch?: string): Promise<number> {
+    const b = branch ?? this.defaultBranch;
+    const body: Record<string, unknown> = {};
+    if (filter !== undefined) body.filter = filter;
+    const data = await this.request<{ deleted?: number }>('DELETE', `/v1/${b}/tables/${table}/data`, body);
+    return data.deleted ?? 0;
+  }
+
   // ==========================================================================
-  // Vector Store
+  // Vector Store & RAG
   // ==========================================================================
 
-  /**
-   * Get or create a vector store
-   *
-   * @example
-   * ```typescript
-   * const store = db.vectorStore('documents', { dimension: 1536 });
-   *
-   * await store.upsert([
-   *   { id: 'doc1', vector: [...], metadata: { title: 'Hello' } }
-   * ]);
-   *
-   * const results = await store.search(queryVector, { topK: 10 });
-   * ```
-   */
   vectorStore(name: string, config?: VectorStoreConfig): VectorStore {
     return new VectorStore(this, name, config);
   }
 
-  /**
-   * Retrieve relevant documents for a RAG query.
-   * Combines vector search with optional SQL filtering.
-   *
-   * @param query - The query text (will be embedded server-side)
-   * @param collection - Name of the vector store collection
-   * @param opts - Optional parameters
-   * @param opts.k - Number of results to return (default 5)
-   * @param opts.filter - Metadata filter for narrowing results
-   * @returns Array of matching documents with content, score, and metadata
-   *
-   * @example
-   * ```typescript
-   * const results = await db.rag("What is HeliosDB?", "docs", { k: 3 });
-   * for (const r of results) {
-   *   console.log(`[${r.score.toFixed(2)}] ${r.content}`);
-   * }
-   * ```
-   */
   async rag(
     query: string,
     collection: string,
-    opts?: { k?: number; filter?: Record<string, any> }
-  ): Promise<{ content: string; score: number; metadata: Record<string, any> }[]> {
+    opts?: { k?: number; filter?: Record<string, unknown>; model?: string }
+  ): Promise<{ content: string; score: number; metadata: Record<string, unknown>; answer?: string }[]> {
     const store = this.vectorStore(collection);
-    const results = await store.search(
-      // Pass the query string as a vector placeholder -- the server
-      // performs embedding when it receives a string via the REST API.
-      query as any,
-      {
-        topK: opts?.k ?? 5,
-        filter: opts?.filter,
-        includeMetadata: true,
-      }
-    );
-
-    return results.map((r) => ({
-      content: (r.metadata?.text as string) ?? '',
+    const searchOpts: Parameters<VectorStore['searchText']>[1] = {
+      topK: opts?.k ?? 5,
+      includeMetadata: true,
+    };
+    if (opts?.filter !== undefined) searchOpts.filter = opts.filter;
+    const hits = await store.searchText(query, searchOpts);
+    return hits.map((r) => ({
+      content: String(r.metadata?.text ?? r.metadata?.content ?? ''),
       score: r.score,
       metadata: r.metadata ?? {},
     }));
   }
 
-  // ==========================================================================
-  // Agent Memory
-  // ==========================================================================
-
-  /**
-   * Get an agent memory interface
-   *
-   * @example
-   * ```typescript
-   * const memory = db.agentMemory('session-123');
-   *
-   * await memory.addMessage('user', 'Hello!');
-   * await memory.addMessage('assistant', 'Hi there!');
-   *
-   * const results = await memory.search('greeting', { topK: 5 });
-   * ```
-   */
   agentMemory(sessionId: string): AgentMemory {
     return new AgentMemory(this, sessionId);
   }
 
   // ==========================================================================
-  // Time Travel
+  // Documents (/v1/documents*)
   // ==========================================================================
 
-  /**
-   * Execute a query at a historical timestamp
-   */
-  async timeTravelQuery<T = Record<string, unknown>>(
-    sql: string,
-    timestamp: string,
-    params?: unknown[],
-    options?: TimeTravelOptions
-  ): Promise<QueryResult<T>> {
-    const branch = options?.branch ?? this.config.defaultBranch;
+  async createDocument(input: {
+    content: string;
+    title?: string;
+    collection?: string;
+    contentType?: string;
+    metadata?: Record<string, unknown>;
+    chunk?: boolean;
+  }): Promise<Document> {
+    const body: Record<string, unknown> = { content: input.content, chunk: input.chunk ?? true };
+    if (input.title !== undefined) body.title = input.title;
+    if (input.collection !== undefined) body.collection = input.collection;
+    if (input.contentType !== undefined) body.content_type = input.contentType;
+    if (input.metadata !== undefined) body.metadata = input.metadata;
 
     const data = await this.request<{
-      columns: Column[];
-      rows: unknown[][];
-      row_count: number;
-      execution_time_ms: number;
-    }>('POST', `/v1/branches/${branch}/time-travel`, {
-      sql,
-      timestamp,
-      params: params ?? [],
+      id: string;
+      title?: string;
+      content: string;
+      collection?: string;
+      metadata?: Record<string, unknown>;
+      created_at?: number | string;
+    }>('POST', '/v1/documents', body);
+
+    const out: Document = {
+      id: data.id,
+      content: data.content ?? '',
+      metadata: data.metadata ?? {},
+      chunks: [],
+      createdAt: new Date(data.created_at ?? Date.now()),
+    };
+    if (data.title !== undefined) out.title = data.title;
+    if (data.collection !== undefined) out.collection = data.collection;
+    return out;
+  }
+
+  async searchDocuments(
+    query: string,
+    opts?: { searchType?: 'semantic' | 'keyword' | 'hybrid'; limit?: number; collection?: string }
+  ): Promise<DocumentSearchResult[]> {
+    const body: Record<string, unknown> = {
+      query,
+      search_type: opts?.searchType ?? 'hybrid',
+      limit: opts?.limit ?? 10,
+      include_content: true,
+      include_chunks: true,
+    };
+    if (opts?.collection !== undefined) body.collection = opts.collection;
+    const data = await this.request<{
+      results?: Array<{
+        document_id?: string;
+        id?: string;
+        chunk_id?: string;
+        title?: string;
+        content?: string;
+        score?: number;
+        chunks?: DocumentChunk[];
+        highlights?: string[];
+        metadata?: Record<string, unknown>;
+      }>;
+    }>('POST', '/v1/documents/search', body);
+
+    return (data.results ?? []).map((r) => {
+      const out: DocumentSearchResult = {
+        documentId: r.document_id ?? r.id ?? '',
+        chunkId: r.chunk_id ?? '',
+        content: r.content ?? '',
+        score: r.score ?? 0,
+        metadata: r.metadata ?? {},
+      };
+      if (r.title !== undefined) out.title = r.title;
+      if (r.chunks !== undefined) out.chunks = r.chunks;
+      if (r.highlights !== undefined) out.highlights = r.highlights;
+      return out;
     });
-
-    return new QueryResultImpl<T>(data);
   }
 
   // ==========================================================================
-  // Supabase-Compatible API
+  // Chat & Schema & Queries (/v1/chat/*, /v1/schema/*, /v1/queries*)
   // ==========================================================================
 
-  /**
-   * Start a Supabase-style fluent query on a table
-   *
-   * @param table - Table name to query
-   * @returns A chainable QueryBuilder instance
-   *
-   * @example
-   * ```typescript
-   * // Fluent query (Supabase-compatible)
-   * const { data, error } = await db.from('users')
-   *   .select('id, name, email')
-   *   .eq('active', true)
-   *   .order('created_at', { ascending: false })
-   *   .limit(10);
-   *
-   * // Single row
-   * const { data: user } = await db.from('users')
-   *   .select('*')
-   *   .eq('id', 42)
-   *   .single();
-   * ```
-   */
-  from(table: string): QueryBuilder {
-    return new QueryBuilder(
-      table,
-      this.config.url,
-      this.config.apiKey ?? ''
-    );
+  async chatCompletions(
+    messages: Array<{ role: string; content: string }>,
+    opts?: { model?: string; temperature?: number; rag?: { vector_stores: string[]; top_k?: number } }
+  ): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = { messages };
+    if (opts?.model !== undefined) body.model = opts.model;
+    if (opts?.temperature !== undefined) body.temperature = opts.temperature;
+    if (opts?.rag !== undefined) body.rag = opts.rag;
+    return this.request('POST', '/v1/chat/completions', body);
   }
 
-  /**
-   * Get the authentication client
-   *
-   * @example
-   * ```typescript
-   * // Sign up
-   * const result = await db.auth.signUp({ email: 'user@example.com', password: 'secret' });
-   *
-   * // Sign in
-   * const session = await db.auth.signIn({ email: 'user@example.com', password: 'secret' });
-   *
-   * // Get current user
-   * const user = await db.auth.getUser(session.access_token);
-   *
-   * // Sign out
-   * await db.auth.signOut();
-   * ```
-   */
-  get auth(): AuthClient {
-    return new AuthClient(this.config.url, this.config.apiKey ?? '');
+  async createEmbeddings(input: string | string[], model?: string): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = { input };
+    if (model !== undefined) body.model = model;
+    return this.request('POST', '/v1/chat/embeddings', body);
   }
 
-  /**
-   * Create a realtime channel for change notifications
-   *
-   * @param topic - Table name or channel topic to subscribe to
-   * @returns A RealtimeChannel that can be configured and subscribed
-   *
-   * @example
-   * ```typescript
-   * const channel = db.channel('users');
-   *
-   * channel
-   *   .on('INSERT', (payload) => console.log('New row:', payload))
-   *   .on('UPDATE', (payload) => console.log('Updated:', payload))
-   *   .on('*', (payload) => console.log('Any change:', payload))
-   *   .subscribe();
-   *
-   * // Later, disconnect
-   * channel.unsubscribe();
-   * ```
-   */
-  channel(topic: string): RealtimeChannel {
-    const wsUrl = this.config.url
-      .replace(/^http:/, 'ws:')
-      .replace(/^https:/, 'wss:');
-    return new RealtimeChannel(`${wsUrl}/realtime/v1/websocket`, topic);
+  async nlQuery(question: string, opts?: { branch?: string; execute?: boolean; model?: string }): Promise<{
+    sql: string;
+    branch: string;
+    result?: QueryResult;
+  }> {
+    const branch = opts?.branch ?? this.defaultBranch;
+    const tables = await this.listTables(branch);
+    const schemaHint = tables.map((t) => `${t.name}(${t.columnCount} cols)`).join(', ') || 'none';
+    const chatOpts: { model?: string; temperature: number } = { temperature: 0 };
+    if (opts?.model !== undefined) chatOpts.model = opts.model;
+    const chat = (await this.chatCompletions(
+      [
+        {
+          role: 'system',
+          content: 'Translate the question into a single SQL SELECT query for HeliosDB. Return only raw SQL.',
+        },
+        {
+          role: 'user',
+          content: `Tables on branch '${branch}': ${schemaHint}\nQuestion: ${question}`,
+        },
+      ],
+      chatOpts
+    )) as { choices?: Array<{ message?: { content?: string } }> };
+
+    const rawSql = String(chat.choices?.[0]?.message?.content ?? '')
+      .replace(/^```(?:sql)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    const out: { sql: string; branch: string; result?: QueryResult } = { sql: rawSql, branch };
+    if ((opts?.execute ?? true) && rawSql) {
+      out.result = await this.query(rawSql, [], { branch });
+    }
+    return out;
   }
 
-  // Internal request method for use by other classes
+  async inferSchema(data: Record<string, unknown>[], tableName = 'inferred'): Promise<InferredSchema> {
+    const result = await this.request<{
+      table_name?: string;
+      columns?: Array<{ name: string; data_type?: string; type?: string; nullable?: boolean }>;
+      ddl?: string;
+      confidence?: number;
+      warnings?: string[];
+    }>('POST', '/v1/schema/infer', { samples: data, table_name: tableName });
+
+    const cols = (result.columns ?? []).map((c) => {
+      const def: InferredSchema['columns'][number] = { name: c.name, type: c.data_type ?? c.type ?? 'text' };
+      if (c.nullable !== undefined) def.nullable = c.nullable;
+      return def;
+    });
+    const map: Record<string, string> = {};
+    for (const c of cols) map[c.name] = c.type;
+    return {
+      tableName: result.table_name ?? tableName,
+      columns: cols,
+      inferredSchema: map,
+      ddl: result.ddl ?? '',
+      createSql: result.ddl ?? '',
+      confidence: result.confidence ?? 0,
+      warnings: result.warnings ?? [],
+    };
+  }
+
+  async compareSchemas(source: unknown, target: unknown, generateMigration = true): Promise<SchemaDiff> {
+    const res = await this.request<{
+      compatible?: boolean;
+      changes?: unknown[];
+      migration_sql?: string;
+      warnings?: string[];
+    }>('POST', '/v1/schema/compare', {
+      source,
+      target,
+      generate_migration: generateMigration,
+    });
+    const out: SchemaDiff = {
+      compatible: res.compatible ?? true,
+      changes: res.changes ?? [],
+      warnings: res.warnings ?? [],
+    };
+    if (res.migration_sql !== undefined) out.migrationSql = res.migration_sql;
+    return out;
+  }
+
+  async listActiveQueries(): Promise<ActiveQuery[]> {
+    const data = await this.request<{ queries?: Array<Record<string, unknown>> }>('GET', '/v1/queries');
+    return (data.queries ?? []).map((q) => {
+      const aq: ActiveQuery = { queryId: String(q.query_id ?? q.id ?? '') };
+      if (typeof q.sql === 'string') aq.sql = q.sql;
+      if (typeof q.session_id === 'string') aq.sessionId = q.session_id;
+      if (typeof q.branch === 'string') aq.branch = q.branch;
+      if (typeof q.elapsed_ms === 'number') aq.elapsedMs = q.elapsed_ms;
+      if (typeof q.status === 'string') aq.status = q.status;
+      return aq;
+    });
+  }
+
+  async cancelQuery(queryId: string): Promise<Record<string, unknown>> {
+    return this.request('POST', `/v1/queries/${queryId}/cancel`);
+  }
+
   /** @internal */
   _request<T>(
     method: string,
@@ -707,40 +990,29 @@ export class HeliosDB {
 
   /** @internal */
   get _defaultBranch(): string {
-    return this.config.defaultBranch;
+    return this.defaultBranch;
   }
 }
 
-/**
- * Branch accessor for fluent API
- */
 class BranchAccessor {
   constructor(
     private readonly client: HeliosDB,
     readonly name: string
   ) {}
 
-  /**
-   * Start a fluent query on a table
-   */
   table(name: string): TableQuery {
     return new TableQuery(this.client, this.name, name);
   }
 
-  /**
-   * Execute a query on this branch
-   */
-  query<T = Record<string, unknown>>(
-    sql: string,
-    params?: unknown[]
-  ): Promise<QueryResult<T>> {
+  query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>> {
     return this.client.query<T>(sql, params, { branch: this.name });
   }
 
-  /**
-   * Execute a statement on this branch
-   */
   execute(sql: string, params?: unknown[]): Promise<number> {
     return this.client.execute(sql, params, { branch: this.name });
+  }
+
+  diff(target = 'main', table?: string): Promise<BranchDiff> {
+    return this.client.diffBranch(this.name, target, table);
   }
 }

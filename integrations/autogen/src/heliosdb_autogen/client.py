@@ -1,48 +1,93 @@
-"""HeliosDB client for AutoGen integration."""
+"""HeliosDB async client for AutoGen integration (Nano v5, Proxy v3.3.2, CodeKB-MCP v0.3.0)."""
 
+from __future__ import annotations
+
+import base64
+import json
+import re
 from typing import Any, Optional
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
+
+
+def encode_query_param(value: Any) -> dict[str, Any]:
+    """Encode a Python parameter into Nano v5 tagged QueryParam JSON."""
+    if value is None:
+        return {"type": "null"}
+    if isinstance(value, dict) and isinstance(value.get("type"), str) and set(value.keys()) <= {"type", "value"}:
+        return dict(value)
+    if isinstance(value, bool):
+        return {"type": "boolean", "value": value}
+    if isinstance(value, int):
+        if -2_147_483_648 <= value <= 2_147_483_647:
+            return {"type": "int4", "value": value}
+        return {"type": "int8", "value": value}
+    if isinstance(value, float):
+        return {"type": "float8", "value": value}
+    if isinstance(value, str):
+        return {"type": "string", "value": value}
+    return {"type": "json", "value": value}
+
+
+def _inject_as_of_timestamp(sql: str, timestamp: str) -> str:
+    if re.search(r"\bAS\s+OF\b", sql, re.IGNORECASE):
+        return sql
+    escaped = timestamp.replace("'", "''")
+    m = re.search(r'\bFROM\s+([A-Za-z_][A-Za-z0-9_."]*|"[^"]+")', sql, re.IGNORECASE)
+    if not m:
+        return sql
+    return f"{sql[:m.end(1)]} AS OF TIMESTAMP '{escaped}'{sql[m.end(1):]}"
+
+
+def _unwrap_vector_api(payload: Any) -> Any:
+    if isinstance(payload, dict) and "success" in payload:
+        if not payload.get("success", False):
+            err = payload.get("error") or {}
+            msg = err.get("message") if isinstance(err, dict) else str(err)
+            raise RuntimeError(msg or "HeliosDB Vector API error")
+        return payload.get("data")
+    return payload
 
 
 class QueryResult(BaseModel):
-    """Result from a SQL query."""
+    """Result from a SQL query (normalized from Nano v5 wire shape)."""
+
     rows: list[dict[str, Any]]
     columns: list[str]
     rows_affected: int = 0
 
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_columns(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        payload = dict(data)
+        cols = payload.get("columns") or []
+        norm_cols = [c["name"] if isinstance(c, dict) else str(c) for c in cols]
+        raw_rows = payload.get("rows") or []
+        norm_rows: list[dict[str, Any]] = []
+        for r in raw_rows:
+            if isinstance(r, dict):
+                norm_rows.append(r)
+            else:
+                norm_rows.append(dict(zip(norm_cols, r)))
+        payload["columns"] = norm_cols
+        payload["rows"] = norm_rows
+        payload.setdefault("rows_affected", payload.get("affected_rows", len(norm_rows)))
+        return payload
+
 
 class VectorSearchResult(BaseModel):
-    """Result from a vector search."""
-    id: str
+    """Result from vector or memory search."""
+
+    id: str = ""
     score: float
     content: Optional[str] = None
     metadata: Optional[dict[str, Any]] = None
 
 
 class HeliosDBClient:
-    """Async HTTP client for HeliosDB.
-
-    This client provides low-level access to HeliosDB APIs for use
-    in AutoGen agents and tools.
-
-    Args:
-        base_url: HeliosDB server URL
-        api_key: Optional API key for authentication
-        branch: Default branch name (defaults to "main")
-        timeout: Request timeout in seconds
-
-    Example:
-        ```python
-        client = HeliosDBClient("http://localhost:8080", api_key="key")
-
-        # Execute SQL
-        result = await client.query("SELECT * FROM users WHERE id = $1", [1])
-
-        # Vector search
-        results = await client.vector_search("documents", "hello world", top_k=5)
-        ```
-    """
+    """Async HTTP client for Nano v5, Proxy v3.3.2, and CodeKB-MCP v0.3.0."""
 
     def __init__(
         self,
@@ -50,25 +95,53 @@ class HeliosDBClient:
         api_key: Optional[str] = None,
         branch: str = "main",
         timeout: float = 30.0,
+        *,
+        jwt_token: Optional[str] = None,
+        username: Optional[str] = None,
+        password: Optional[str] = None,
+        proxy_url: str = "http://127.0.0.1:9093",
+        tenant_id: Optional[str] = None,
+        codekb_mcp_url: str = "http://127.0.0.1:8765/mcp",
+        transport: Optional[httpx.AsyncBaseTransport] = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.branch = branch
+        self.jwt_token = jwt_token
+        self.username = username
+        self.password = password
+        self.proxy_url = proxy_url.rstrip("/")
+        self.tenant_id = tenant_id
+        self.codekb_mcp_url = codekb_mcp_url.rstrip("/")
+        self.resume_token: Optional[str] = None
+        self._mcp_session_id: Optional[str] = None
         self._client = httpx.AsyncClient(
             base_url=self.base_url,
             timeout=timeout,
             headers=self._build_headers(),
+            transport=transport,
         )
 
     def _build_headers(self) -> dict[str, str]:
-        """Build request headers."""
-        headers = {"Content-Type": "application/json"}
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "heliosdb-autogen/3.1.0",
+        }
+        if self.username:
+            basic = "Basic " + base64.b64encode(f"{self.username}:{self.password or ''}".encode()).decode("ascii")
+            if self.jwt_token:
+                headers["X-HeliosDB-Authorization"] = basic
+                headers["Authorization"] = f"Bearer {self.jwt_token}"
+            else:
+                headers["Authorization"] = basic
+        elif self.jwt_token:
+            headers["Authorization"] = f"Bearer {self.jwt_token}"
         if self.api_key:
             headers["X-API-Key"] = self.api_key
         return headers
 
     async def close(self) -> None:
-        """Close the HTTP client."""
         await self._client.aclose()
 
     async def __aenter__(self) -> "HeliosDBClient":
@@ -78,30 +151,19 @@ class HeliosDBClient:
         await self.close()
 
     # SQL Operations
-
     async def query(
         self,
         sql: str,
         params: Optional[list[Any]] = None,
         branch: Optional[str] = None,
     ) -> QueryResult:
-        """Execute a SQL query.
-
-        Args:
-            sql: SQL query string with $1, $2, etc. placeholders
-            params: Query parameters
-            branch: Branch to query (defaults to client branch)
-
-        Returns:
-            QueryResult with rows and column information
-        """
-        branch = branch or self.branch
+        target_branch = branch or self.branch
         response = await self._client.post(
-            f"/v1/branches/{branch}/query",
-            json={"sql": sql, "params": params or []},
+            f"/v1/branches/{target_branch}/query",
+            json={"sql": sql, "params": [encode_query_param(p) for p in (params or [])]},
         )
         response.raise_for_status()
-        return QueryResult(**response.json())
+        return QueryResult.model_validate(response.json())
 
     async def execute(
         self,
@@ -109,48 +171,30 @@ class HeliosDBClient:
         params: Optional[list[Any]] = None,
         branch: Optional[str] = None,
     ) -> int:
-        """Execute a SQL statement and return rows affected.
-
-        Args:
-            sql: SQL statement
-            params: Query parameters
-            branch: Branch to execute on
-
-        Returns:
-            Number of rows affected
-        """
-        result = await self.query(sql, params, branch)
-        return result.rows_affected
+        target_branch = branch or self.branch
+        response = await self._client.post(
+            f"/v1/branches/{target_branch}/execute",
+            json={"sql": sql, "params": [encode_query_param(p) for p in (params or [])]},
+        )
+        response.raise_for_status()
+        return int(response.json().get("affected_rows", 0))
 
     async def query_at(
         self,
         sql: str,
         timestamp: str,
         params: Optional[list[Any]] = None,
+        branch: Optional[str] = None,
     ) -> QueryResult:
-        """Query at a specific point in time (time-travel).
+        return await self.query(_inject_as_of_timestamp(sql, timestamp), params=params, branch=branch)
 
-        Args:
-            sql: SQL query string
-            timestamp: ISO 8601 timestamp
-            params: Query parameters
-
-        Returns:
-            QueryResult from that point in time
-        """
-        response = await self._client.post(
-            f"/v1/branches/{self.branch}/query",
-            json={
-                "sql": sql,
-                "params": params or [],
-                "as_of_timestamp": timestamp,
-            },
-        )
+    async def list_tables(self, branch: Optional[str] = None) -> list[str]:
+        target_branch = branch or self.branch
+        response = await self._client.get(f"/v1/{target_branch}/tables")
         response.raise_for_status()
-        return QueryResult(**response.json())
+        return [t["name"] for t in (response.json().get("tables") or [])]
 
-    # Vector Operations
-
+    # Vector Operations (/v1/vectors/* unwrapped from ApiResponse)
     async def vector_search(
         self,
         store: str,
@@ -159,30 +203,27 @@ class HeliosDBClient:
         min_score: Optional[float] = None,
         filter: Optional[dict[str, Any]] = None,
     ) -> list[VectorSearchResult]:
-        """Perform semantic vector search with text query.
-
-        Args:
-            store: Vector store name
-            query: Text query (will be embedded)
-            top_k: Maximum number of results
-            min_score: Minimum similarity score
-            filter: Metadata filter
-
-        Returns:
-            List of search results with scores
-        """
-        body: dict[str, Any] = {"text": query, "top_k": top_k}
+        body: dict[str, Any] = {"text": query, "top_k": top_k, "include_metadata": True}
         if min_score is not None:
             body["min_score"] = min_score
         if filter:
             body["filter"] = filter
 
-        response = await self._client.post(
-            f"/v1/vectors/stores/{store}/search/text",
-            json=body,
-        )
+        response = await self._client.post(f"/v1/vectors/stores/{store}/search/text", json=body)
         response.raise_for_status()
-        return [VectorSearchResult(**r) for r in response.json()["results"]]
+        data = _unwrap_vector_api(response.json()) or {}
+        out: list[VectorSearchResult] = []
+        for r in data.get("results") or []:
+            meta = r.get("metadata") or {}
+            out.append(
+                VectorSearchResult(
+                    id=r["id"],
+                    score=r["score"],
+                    content=r.get("content") or meta.get("text") or meta.get("content"),
+                    metadata=meta,
+                )
+            )
+        return out
 
     async def vector_search_by_vector(
         self,
@@ -192,30 +233,23 @@ class HeliosDBClient:
         min_score: Optional[float] = None,
         filter: Optional[dict[str, Any]] = None,
     ) -> list[VectorSearchResult]:
-        """Perform vector search with raw vector.
-
-        Args:
-            store: Vector store name
-            vector: Query vector
-            top_k: Maximum number of results
-            min_score: Minimum similarity score
-            filter: Metadata filter
-
-        Returns:
-            List of search results
-        """
-        body: dict[str, Any] = {"vector": vector, "top_k": top_k}
+        body: dict[str, Any] = {"vector": vector, "top_k": top_k, "include_metadata": True}
         if min_score is not None:
             body["min_score"] = min_score
         if filter:
             body["filter"] = filter
-
-        response = await self._client.post(
-            f"/v1/vectors/stores/{store}/search",
-            json=body,
-        )
+        response = await self._client.post(f"/v1/vectors/stores/{store}/search", json=body)
         response.raise_for_status()
-        return [VectorSearchResult(**r) for r in response.json()["results"]]
+        data = _unwrap_vector_api(response.json()) or {}
+        return [
+            VectorSearchResult(
+                id=r["id"],
+                score=r["score"],
+                content=r.get("content") or (r.get("metadata") or {}).get("text"),
+                metadata=r.get("metadata"),
+            )
+            for r in (data.get("results") or [])
+        ]
 
     async def store_text(
         self,
@@ -223,25 +257,8 @@ class HeliosDBClient:
         text: str,
         metadata: Optional[dict[str, Any]] = None,
     ) -> str:
-        """Store text with automatic embedding.
-
-        Args:
-            store: Vector store name
-            text: Text to store
-            metadata: Optional metadata
-
-        Returns:
-            Document ID
-        """
-        response = await self._client.post(
-            f"/v1/vectors/stores/{store}/texts",
-            json={
-                "texts": [text],
-                "metadatas": [metadata or {}],
-            },
-        )
-        response.raise_for_status()
-        return response.json()["ids"][0]
+        ids = await self.store_texts(store, [text], [metadata or {}])
+        return ids[0] if ids else ""
 
     async def store_texts(
         self,
@@ -249,25 +266,22 @@ class HeliosDBClient:
         texts: list[str],
         metadatas: Optional[list[dict[str, Any]]] = None,
     ) -> list[str]:
-        """Store multiple texts with automatic embedding.
-
-        Args:
-            store: Vector store name
-            texts: Texts to store
-            metadatas: Optional metadata for each text
-
-        Returns:
-            List of document IDs
-        """
         response = await self._client.post(
             f"/v1/vectors/stores/{store}/texts",
-            json={
-                "texts": texts,
-                "metadatas": metadatas or [{} for _ in texts],
-            },
+            json={"texts": texts, "metadatas": metadatas or [{} for _ in texts]},
         )
         response.raise_for_status()
-        return response.json()["ids"]
+        data = _unwrap_vector_api(response.json()) or {}
+        return list(data.get("ids") or [])
+
+    async def vector_delete(self, store: str, ids: list[str]) -> int:
+        response = await self._client.post(
+            f"/v1/vectors/stores/{store}/delete",
+            json={"ids": ids},
+        )
+        response.raise_for_status()
+        data = _unwrap_vector_api(response.json()) or {}
+        return int(data.get("deleted_count", len(ids)))
 
     async def create_vector_store(
         self,
@@ -275,108 +289,55 @@ class HeliosDBClient:
         dimensions: int,
         metric: str = "cosine",
     ) -> dict[str, Any]:
-        """Create a new vector store.
-
-        Args:
-            name: Store name
-            dimensions: Vector dimensions
-            metric: Distance metric (cosine, euclidean, dot)
-
-        Returns:
-            Store information
-        """
         response = await self._client.post(
             "/v1/vectors/stores",
             json={"name": name, "dimensions": dimensions, "metric": metric},
         )
         response.raise_for_status()
-        return response.json()
+        return _unwrap_vector_api(response.json()) or {}
 
     async def list_vector_stores(self) -> list[dict[str, Any]]:
-        """List all vector stores."""
         response = await self._client.get("/v1/vectors/stores")
         response.raise_for_status()
-        return response.json()["stores"]
+        data = _unwrap_vector_api(response.json())
+        return data if isinstance(data, list) else list((data or {}).get("stores") or [])
 
     # Branch Operations
-
     async def list_branches(self) -> list[dict[str, Any]]:
-        """List all database branches."""
         response = await self._client.get("/v1/branches")
         response.raise_for_status()
         return response.json()["branches"]
 
     async def create_branch(self, name: str, from_branch: Optional[str] = None) -> dict[str, Any]:
-        """Create a new branch.
-
-        Args:
-            name: New branch name
-            from_branch: Parent branch (defaults to current branch)
-
-        Returns:
-            Branch information
-        """
         response = await self._client.post(
             "/v1/branches",
-            json={"name": name, "from_branch": from_branch or self.branch},
+            json={"name": name, "parent": from_branch or self.branch},
         )
         response.raise_for_status()
         return response.json()
 
-    async def merge_branch(self, source: str, target: str) -> None:
-        """Merge source branch into target.
-
-        Args:
-            source: Source branch name
-            target: Target branch name
-        """
+    async def merge_branch(self, source: str, target: str, strategy: str = "auto") -> None:
         response = await self._client.post(
             f"/v1/branches/{source}/merge",
-            json={"target": target},
+            json={"target": target, "strategy": strategy},
         )
         response.raise_for_status()
 
     # Agent Memory Operations
-
-    async def memory_add(
-        self,
-        session_id: str,
-        role: str,
-        content: str,
-    ) -> None:
-        """Add a message to agent memory.
-
-        Args:
-            session_id: Memory session ID
-            role: Message role (user, assistant, system)
-            content: Message content
-        """
+    async def memory_add(self, session_id: str, role: str, content: str) -> None:
         response = await self._client.post(
             f"/v1/agents/memory/{session_id}/add",
             json={"role": role, "content": content},
         )
         response.raise_for_status()
 
-    async def memory_get(
-        self,
-        session_id: str,
-        limit: int = 50,
-    ) -> list[dict[str, Any]]:
-        """Get messages from agent memory.
-
-        Args:
-            session_id: Memory session ID
-            limit: Maximum messages to return
-
-        Returns:
-            List of messages
-        """
+    async def memory_get(self, session_id: str, limit: int = 50) -> list[dict[str, Any]]:
         response = await self._client.get(
             f"/v1/agents/memory/{session_id}/messages",
             params={"limit": limit},
         )
         response.raise_for_status()
-        return response.json()["messages"]
+        return response.json().get("messages") or []
 
     async def memory_search(
         self,
@@ -384,60 +345,140 @@ class HeliosDBClient:
         query: str,
         top_k: int = 5,
     ) -> list[VectorSearchResult]:
-        """Search agent memory semantically.
-
-        Args:
-            session_id: Memory session ID
-            query: Search query
-            top_k: Maximum results
-
-        Returns:
-            Relevant memory entries
-        """
         response = await self._client.post(
             f"/v1/agents/memory/{session_id}/search",
-            json={"query": query, "top_k": top_k},
+            json={"query": query, "limit": top_k},
         )
         response.raise_for_status()
-        return [VectorSearchResult(**r) for r in response.json()["results"]]
+        out: list[VectorSearchResult] = []
+        for r in response.json().get("results") or []:
+            msg = r.get("message") or {}
+            out.append(
+                VectorSearchResult(
+                    id=str(msg.get("id") or r.get("index", "")),
+                    score=float(r.get("score", 0.0)),
+                    content=msg.get("content"),
+                    metadata=msg.get("metadata"),
+                )
+            )
+        return out
 
     async def memory_clear(self, session_id: str) -> None:
-        """Clear agent memory for a session.
-
-        Args:
-            session_id: Memory session ID
-        """
-        response = await self._client.delete(f"/v1/agents/memory/{session_id}")
+        response = await self._client.post(f"/v1/agents/memory/{session_id}/clear", json={})
         response.raise_for_status()
 
-    # Natural Language Query
+    # Chat & Natural Language Query via Nano v5 /v1/chat/completions
+    async def chat_completions(self, messages: list[dict[str, str]], temperature: float = 0.0) -> str:
+        response = await self._client.post(
+            "/v1/chat/completions",
+            json={"messages": messages, "temperature": temperature},
+        )
+        response.raise_for_status()
+        choices = response.json().get("choices") or []
+        if choices:
+            return str((choices[0].get("message") or {}).get("content") or "")
+        return ""
 
     async def nl_query(self, question: str) -> tuple[QueryResult, str]:
-        """Execute a natural language query.
-
-        Args:
-            question: Natural language question
-
-        Returns:
-            Tuple of (query result, generated SQL)
-        """
-        response = await self._client.post(
-            "/v1/nl/query",
-            json={"question": question, "branch": self.branch},
+        tables = await self.list_tables(self.branch)
+        table_hint = ", ".join(tables) or "no tables"
+        sql = await self.chat_completions(
+            [
+                {"role": "system", "content": "Generate a single SQL SELECT query for HeliosDB Nano. Output raw SQL only."},
+                {"role": "user", "content": f"Tables on '{self.branch}': {table_hint}\nQuestion: {question}"},
+            ]
         )
-        response.raise_for_status()
-        data = response.json()
-        result = QueryResult(
-            rows=data["rows"],
-            columns=data["columns"],
-            rows_affected=0,
-        )
-        return result, data["sql"]
+        cleaned_sql = re.sub(r"^```(?:sql)?\s*|\s*```$", "", sql.strip(), flags=re.IGNORECASE).strip()
+        result = await self.query(cleaned_sql) if cleaned_sql else QueryResult(rows=[], columns=[], rows_affected=0)
+        return result, cleaned_sql
 
-    # Health Check
+    # Proxy (:9093/sql) and CodeKB-MCP (:8765/mcp) helpers
+    async def proxy_sql(
+        self,
+        sql: str,
+        params: Optional[list[Any]] = None,
+        *,
+        tenant_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        headers = dict(self._build_headers())
+        tenant = tenant_id or self.tenant_id
+        if tenant:
+            headers["X-Helios-Tenant"] = tenant
+        if self.resume_token:
+            headers["X-Helios-Resume-Token"] = self.resume_token
+        body: dict[str, Any] = {"query": sql}
+        if params:
+            body["params"] = params
+        resp = await self._client.post(f"{self.proxy_url}/sql", headers=headers, json=body)
+        resp.raise_for_status()
+        tok = resp.headers.get("X-Helios-Resume-Token") or resp.headers.get("x-helios-resume-token")
+        if tok:
+            self.resume_token = tok
+        return resp.json()
+
+    async def codekb_call(self, action: str, **params: Any) -> dict[str, Any]:
+        headers = {
+            **self._build_headers(),
+            "Accept": "application/json, text/event-stream",
+        }
+        if not self._mcp_session_id:
+            init_resp = await self._client.post(
+                self.codekb_mcp_url,
+                headers=headers,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-03-26",
+                        "capabilities": {},
+                        "clientInfo": {"name": "heliosdb-autogen", "version": "3.1.0"},
+                    },
+                },
+            )
+            init_resp.raise_for_status()
+            sid = init_resp.headers.get("Mcp-Session-Id") or init_resp.headers.get("mcp-session-id")
+            if sid:
+                self._mcp_session_id = sid
+            await self._client.post(
+                self.codekb_mcp_url,
+                headers={**headers, **({"Mcp-Session-Id": self._mcp_session_id} if self._mcp_session_id else {})},
+                json={"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
+            )
+
+        call_headers = {**headers, **({"Mcp-Session-Id": self._mcp_session_id} if self._mcp_session_id else {})}
+        resp = await self._client.post(
+            self.codekb_mcp_url,
+            headers=call_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "helios",
+                    "arguments": {
+                        "action": action,
+                        "args": {k: v for k, v in params.items() if v is not None},
+                    },
+                },
+            },
+        )
+        resp.raise_for_status()
+        ctype = (resp.headers.get("Content-Type") or "").lower()
+        if "text/event-stream" in ctype:
+            data_lines = [l.strip()[5:].strip() for l in resp.text.splitlines() if l.strip().startswith("data:")]
+            rpc_payload = json.loads(data_lines[-1])
+        else:
+            rpc_payload = resp.json()
+        first_text = (((rpc_payload.get("result") or {}).get("content") or [{}])[0]).get("text")
+        if isinstance(first_text, str):
+            try:
+                return json.loads(first_text)
+            except Exception:
+                return {"answer": first_text}
+        return rpc_payload
 
     async def health(self) -> dict[str, Any]:
-        """Check server health."""
         response = await self._client.get("/health")
         response.raise_for_status()
         return response.json()

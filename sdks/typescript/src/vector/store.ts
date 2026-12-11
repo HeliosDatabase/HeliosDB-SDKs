@@ -1,224 +1,293 @@
 /**
- * Vector store operations
+ * Vector store operations aligned with HeliosDB Nano v5 (/v1/vectors/* + ApiResponse)
  */
 
 import type { HeliosDB } from '../client/heliosdb';
-import type {
-  VectorStoreInfo,
-  VectorEntry,
-  VectorSearchResult,
-  VectorSearchOptions,
-} from '../types';
+import { HeliosDBError } from '../errors';
+import type { VectorEntry, VectorSearchOptions, VectorSearchResult, VectorStoreInfo } from '../types';
 
-/**
- * Vector store configuration
- */
 export interface VectorStoreConfig {
-  /** Vector dimension (required for creation) */
   dimension?: number;
-  /** Distance metric */
+  dimensions?: number;
   metric?: 'cosine' | 'euclidean' | 'dot_product';
-  /** Create store if it doesn't exist */
+  indexType?: string;
   createIfMissing?: boolean;
 }
 
-/**
- * Vector store for semantic search and embeddings
- *
- * @example
- * ```typescript
- * const store = db.vectorStore('documents', { dimension: 1536 });
- *
- * // Add vectors
- * await store.upsert([
- *   { id: 'doc1', vector: [...], metadata: { title: 'Hello' } }
- * ]);
- *
- * // Search
- * const results = await store.search(queryVector, { topK: 10 });
- * ```
- */
+interface ApiResponse<T> {
+  success?: boolean;
+  data?: T;
+  error?: { message?: string; code?: string } | string;
+}
+
+function unwrapApi<T>(payload: ApiResponse<T> | T): T {
+  if (payload && typeof payload === 'object' && 'success' in (payload as ApiResponse<T>)) {
+    const wrapped = payload as ApiResponse<T>;
+    if (!wrapped.success) {
+      const errMsg =
+        typeof wrapped.error === 'object' && wrapped.error !== null
+          ? wrapped.error.message ?? 'Vector API error'
+          : String(wrapped.error ?? 'Vector API error');
+      throw new HeliosDBError(errMsg);
+    }
+    return wrapped.data as T;
+  }
+  return payload as T;
+}
+
+function toVectorStoreInfo(data: {
+  name: string;
+  dimensions?: number;
+  dimension?: number;
+  metric: string;
+  index_type?: string;
+  vector_count: number;
+  created_at?: number | string;
+}): VectorStoreInfo {
+  const dims = data.dimensions ?? data.dimension ?? 0;
+  const createdMs =
+    typeof data.created_at === 'number'
+      ? data.created_at < 1e12
+        ? data.created_at * 1000
+        : data.created_at
+      : Date.parse(String(data.created_at ?? Date.now()));
+  return {
+    name: data.name,
+    dimensions: dims,
+    dimension: dims,
+    metric: data.metric as 'cosine' | 'euclidean' | 'dot_product',
+    indexType: data.index_type ?? 'hnsw',
+    vectorCount: data.vector_count ?? 0,
+    createdAt: new Date(createdMs),
+  };
+}
+
 export class VectorStore {
-  private info?: VectorStoreInfo;
+  private info?: VectorStoreInfo | undefined;
 
   constructor(
     private readonly client: HeliosDB,
     readonly name: string,
     private readonly config?: VectorStoreConfig
-  ) {
-    if (config?.createIfMissing !== false && config?.dimension) {
-      // Will lazily create on first use
-    }
+  ) {}
+
+  private targetDimensions(): number | undefined {
+    return this.config?.dimensions ?? this.config?.dimension;
   }
 
-  /**
-   * Ensure store exists
-   */
   private async ensureExists(): Promise<void> {
     if (this.info) return;
-
     try {
       this.info = await this.getInfo();
     } catch {
-      if (this.config?.dimension) {
+      const dims = this.targetDimensions();
+      if (dims && this.config?.createIfMissing !== false) {
         await this.create();
       } else {
-        throw new Error(`Vector store '${this.name}' does not exist and dimension not specified`);
+        throw new Error(`Vector store '${this.name}' does not exist and dimensions not specified`);
       }
     }
   }
 
-  /**
-   * Get store info
-   */
   async getInfo(): Promise<VectorStoreInfo> {
-    const data = await this.client._request<{
-      name: string;
-      dimension: number;
-      metric: string;
-      vector_count: number;
-      created_at: string;
-    }>('GET', `/v1/vectors/stores/${this.name}`);
-
-    return {
-      name: data.name,
-      dimension: data.dimension,
-      metric: data.metric as 'cosine' | 'euclidean' | 'dot_product',
-      vectorCount: data.vector_count,
-      createdAt: new Date(data.created_at),
-    };
-  }
-
-  /**
-   * Create the vector store
-   */
-  private async create(): Promise<void> {
-    if (!this.config?.dimension) {
-      throw new Error('Dimension is required to create vector store');
-    }
-
-    const data = await this.client._request<{
-      name: string;
-      dimension: number;
-      metric: string;
-      vector_count: number;
-      created_at: string;
-    }>('POST', '/v1/vectors/stores', {
-      name: this.name,
-      dimension: this.config.dimension,
-      metric: this.config.metric ?? 'cosine',
-    });
-
-    this.info = {
-      name: data.name,
-      dimension: data.dimension,
-      metric: data.metric as 'cosine' | 'euclidean' | 'dot_product',
-      vectorCount: data.vector_count,
-      createdAt: new Date(data.created_at),
-    };
-  }
-
-  /**
-   * Upsert vectors
-   *
-   * @param vectors - Vectors to upsert
-   * @returns Number of upserted vectors
-   */
-  async upsert(vectors: VectorEntry[]): Promise<number> {
-    await this.ensureExists();
-
-    const data = await this.client._request<{ upserted: number }>(
-      'POST',
-      `/v1/vectors/stores/${this.name}/vectors`,
-      { vectors }
+    const raw = await this.client._request<ApiResponse<Parameters<typeof toVectorStoreInfo>[0]>>(
+      'GET',
+      `/v1/vectors/stores/${this.name}`
     );
-
-    return data.upserted;
+    return toVectorStoreInfo(unwrapApi(raw));
   }
 
-  /**
-   * Search for similar vectors
-   *
-   * @param vector - Query vector
-   * @param options - Search options
-   * @returns Search results
-   */
-  async search(vector: number[], options?: VectorSearchOptions): Promise<VectorSearchResult[]> {
-    await this.ensureExists();
-
-    const data = await this.client._request<{
-      results: Array<{
-        id: string;
-        score: number;
-        vector?: number[];
-        metadata: Record<string, unknown>;
-      }>;
-    }>('POST', `/v1/vectors/stores/${this.name}/search`, {
-      vector,
-      top_k: options?.topK ?? 10,
-      filter: options?.filter,
-      include_metadata: options?.includeMetadata ?? true,
-      include_vectors: options?.includeVectors ?? false,
-    });
-
-    return data.results;
+  private async create(): Promise<void> {
+    const dims = this.targetDimensions();
+    if (!dims) throw new Error('Dimensions are required to create vector store');
+    const body: Record<string, unknown> = {
+      name: this.name,
+      dimensions: dims,
+      metric: this.config?.metric ?? 'cosine',
+    };
+    if (this.config?.indexType !== undefined) body.index_type = this.config.indexType;
+    const raw = await this.client._request<ApiResponse<Parameters<typeof toVectorStoreInfo>[0]>>(
+      'POST',
+      '/v1/vectors/stores',
+      body
+    );
+    this.info = toVectorStoreInfo(unwrapApi(raw));
   }
 
-  /**
-   * Add texts with automatic embedding
-   *
-   * @param texts - Texts to add
-   * @param options - Options including metadata and embedding model
-   * @returns IDs of added texts
-   */
-  async addTexts(
-    texts: string[],
-    options?: {
-      metadatas?: Record<string, unknown>[];
-      ids?: string[];
-      embeddingModel?: string;
-    }
+  async insert(
+    vectors: number[][],
+    opts?: { ids?: string[]; metadata?: Record<string, unknown>[]; namespace?: string }
   ): Promise<string[]> {
     await this.ensureExists();
+    const body: Record<string, unknown> = { vectors };
+    if (opts?.ids !== undefined) body.ids = opts.ids;
+    if (opts?.metadata !== undefined) body.metadata = opts.metadata;
+    if (opts?.namespace !== undefined) body.namespace = opts.namespace;
+    const raw = await this.client._request<ApiResponse<{ ids?: string[] }>>(
+      'POST',
+      `/v1/vectors/stores/${this.name}/vectors`,
+      body
+    );
+    return unwrapApi(raw)?.ids ?? [];
+  }
 
-    const data = await this.client._request<{ ids: string[] }>(
+  async upsert(vectors: VectorEntry[], opts?: { namespace?: string }): Promise<number> {
+    await this.ensureExists();
+    const normalized = vectors.map((entry) => {
+      const item: Record<string, unknown> = {
+        id: entry.id,
+        values: entry.values ?? entry.vector,
+      };
+      if (entry.metadata !== undefined) item.metadata = entry.metadata;
+      return item;
+    });
+    const body: Record<string, unknown> = { vectors: normalized };
+    if (opts?.namespace !== undefined) body.namespace = opts.namespace;
+    const raw = await this.client._request<ApiResponse<{ upserted_count?: number }>>(
+      'POST',
+      `/v1/vectors/stores/${this.name}/upsert`,
+      body
+    );
+    return unwrapApi(raw)?.upserted_count ?? normalized.length;
+  }
+
+  async fetch(ids: string[], namespace?: string): Promise<VectorEntry[]> {
+    await this.ensureExists();
+    if (ids.length === 0) return [];
+    const params = namespace ? { namespace } : undefined;
+    const raw = await this.client._request<ApiResponse<Array<{ id: string; values?: number[]; metadata?: Record<string, unknown> }>>>(
+      'GET',
+      `/v1/vectors/stores/${this.name}/vectors/${ids.join(',')}`,
+      undefined,
+      params
+    );
+    return (unwrapApi(raw) ?? []).map((e) => {
+      const entry: VectorEntry = { id: e.id };
+      if (e.values !== undefined) {
+        entry.values = e.values;
+        entry.vector = e.values;
+      }
+      if (e.metadata !== undefined) entry.metadata = e.metadata;
+      return entry;
+    });
+  }
+
+  async search(vector: number[], options?: VectorSearchOptions): Promise<VectorSearchResult[]> {
+    await this.ensureExists();
+    const body: Record<string, unknown> = {
+      vector,
+      top_k: options?.topK ?? 10,
+      include_metadata: options?.includeMetadata ?? true,
+    };
+    if (options?.minScore !== undefined) body.min_score = options.minScore;
+    if (options?.filter !== undefined) body.filter = options.filter;
+    if (options?.includeValues !== undefined || options?.includeVectors !== undefined) {
+      body.include_values = options.includeValues ?? options.includeVectors;
+    }
+    if (options?.namespace !== undefined) body.namespace = options.namespace;
+
+    const raw = await this.client._request<
+      ApiResponse<{
+        results?: Array<{ id: string; score: number; values?: number[]; vector?: number[]; metadata?: Record<string, unknown> }>;
+      }>
+    >('POST', `/v1/vectors/stores/${this.name}/search`, body);
+
+    return (unwrapApi(raw)?.results ?? []).map((r) => {
+      const out: VectorSearchResult = { id: r.id, score: r.score, metadata: r.metadata ?? {} };
+      const vec = r.values ?? r.vector;
+      if (vec !== undefined) {
+        out.values = vec;
+        out.vector = vec;
+      }
+      return out;
+    });
+  }
+
+  async searchText(text: string, options?: VectorSearchOptions): Promise<VectorSearchResult[]> {
+    await this.ensureExists();
+    const body: Record<string, unknown> = {
+      text,
+      top_k: options?.topK ?? 10,
+      include_metadata: options?.includeMetadata ?? true,
+    };
+    if (options?.filter !== undefined) body.filter = options.filter;
+    if (options?.namespace !== undefined) body.namespace = options.namespace;
+
+    const raw = await this.client._request<
+      ApiResponse<{ results?: Array<{ id: string; score: number; values?: number[]; metadata?: Record<string, unknown> }> }>
+    >('POST', `/v1/vectors/stores/${this.name}/search/text`, body);
+    return (unwrapApi(raw)?.results ?? []).map((r) => ({
+      id: r.id,
+      score: r.score,
+      metadata: r.metadata ?? {},
+      ...(r.values !== undefined ? { values: r.values, vector: r.values } : {}),
+    }));
+  }
+
+  async searchHybrid(opts: {
+    text?: string;
+    vector?: number[];
+    topK?: number;
+    alpha?: number;
+    filter?: Record<string, unknown>;
+    namespace?: string;
+  }): Promise<VectorSearchResult[]> {
+    await this.ensureExists();
+    const body: Record<string, unknown> = {
+      top_k: opts.topK ?? 10,
+      alpha: opts.alpha ?? 0.5,
+    };
+    if (opts.text !== undefined) body.text = opts.text;
+    if (opts.vector !== undefined) body.vector = opts.vector;
+    if (opts.filter !== undefined) body.filter = opts.filter;
+    if (opts.namespace !== undefined) body.namespace = opts.namespace;
+    const raw = await this.client._request<
+      ApiResponse<{ results?: Array<{ id: string; score: number; values?: number[]; metadata?: Record<string, unknown> }> }>
+    >('POST', `/v1/vectors/stores/${this.name}/search/hybrid`, body);
+    return (unwrapApi(raw)?.results ?? []).map((r) => ({
+      id: r.id,
+      score: r.score,
+      metadata: r.metadata ?? {},
+      ...(r.values !== undefined ? { values: r.values, vector: r.values } : {}),
+    }));
+  }
+
+  async addTexts(
+    texts: string[],
+    options?: { metadatas?: Record<string, unknown>[]; ids?: string[]; namespace?: string }
+  ): Promise<string[]> {
+    await this.ensureExists();
+    const body: Record<string, unknown> = { texts };
+    if (options?.metadatas !== undefined) body.metadatas = options.metadatas;
+    if (options?.ids !== undefined) body.ids = options.ids;
+    if (options?.namespace !== undefined) body.namespace = options.namespace;
+    const raw = await this.client._request<ApiResponse<{ ids?: string[] }>>(
       'POST',
       `/v1/vectors/stores/${this.name}/texts`,
-      {
-        texts,
-        metadatas: options?.metadatas,
-        ids: options?.ids,
-        embedding_model: options?.embeddingModel,
-      }
+      body
     );
-
-    return data.ids;
+    return unwrapApi(raw)?.ids ?? [];
   }
 
-  /**
-   * Delete vectors by ID
-   */
-  async delete(ids: string[]): Promise<number> {
-    const data = await this.client._request<{ deleted: number }>(
-      'DELETE',
-      `/v1/vectors/stores/${this.name}/vectors`,
-      { ids }
+  async delete(ids: string[], opts?: { filter?: Record<string, unknown>; deleteAll?: boolean; namespace?: string }): Promise<number> {
+    await this.ensureExists();
+    const body: Record<string, unknown> = { ids };
+    if (opts?.filter !== undefined) body.filter = opts.filter;
+    if (opts?.deleteAll !== undefined) body.delete_all = opts.deleteAll;
+    if (opts?.namespace !== undefined) body.namespace = opts.namespace;
+    const raw = await this.client._request<ApiResponse<{ deleted_count?: number }>>(
+      'POST',
+      `/v1/vectors/stores/${this.name}/delete`,
+      body
     );
-
-    return data.deleted;
+    return unwrapApi(raw)?.deleted_count ?? ids.length;
   }
 
-  /**
-   * Drop this vector store
-   */
   async drop(): Promise<void> {
     await this.client._request('DELETE', `/v1/vectors/stores/${this.name}`);
     this.info = undefined;
   }
 
-  /**
-   * Get vector count
-   */
   async count(): Promise<number> {
     const info = await this.getInfo();
     return info.vectorCount;

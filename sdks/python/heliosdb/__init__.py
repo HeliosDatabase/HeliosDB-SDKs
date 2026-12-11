@@ -1,125 +1,174 @@
-"""
-HeliosDB Python SDK
+"""HeliosDB Python SDK (v4.0.0) for Nano v5, Proxy v3.3.2, and CodeKB-MCP v0.3.0."""
 
-Official Python client for HeliosDB - an AI-native embedded database with
-PostgreSQL compatibility, vector search, time-travel, and branching.
-
-Example usage:
-    from heliosdb import HeliosDB, connect
-
-    # Connect to database (classic API)
-    db = HeliosDB("./myapp.db")  # Embedded mode
-    # or
-    db = HeliosDB.connect("http://localhost:8080")  # REST API mode
-
-    # SQLite-compatible URI connections (NEW)
-    with connect("sqlite:///myapp.db") as manager:
-        result = manager.execute("SELECT * FROM users WHERE active = ?", [True])
-
-    # Execute queries
-    users = db.query("SELECT * FROM users WHERE active = $1", [True])
-
-    # Vector operations
-    store = db.vector_store("documents", dimension=1536)
-    store.add_texts(["Hello world", "AI is amazing"])
-    results = store.similarity_search("greeting", k=5)
-
-    # Agent memory
-    memory = db.agent_memory("agent-1")
-    memory.save_context({"input": "Hi"}, {"output": "Hello!"})
-
-    # Branching
-    with db.branch("experiment-1") as branch:
-        branch.execute("UPDATE config SET value = 'test'")
-"""
-
-from heliosdb.client import HeliosDB, HeliosDBConfig
-from heliosdb.vector import VectorStore
-from heliosdb.memory import AgentMemory
-from heliosdb.branch import Branch, BranchContext
-from heliosdb.models import (
-    QueryResult,
-    TableInfo,
-    TableSchema,
-    ColumnDefinition,
-    VectorSearchResult,
-    MemoryMessage,
-    Document,
-    ChatSession,
-)
+from heliosdb.branch import Branch, BranchContext, TableQuery
+from heliosdb.client import AsyncHeliosDB, HeliosDB, HeliosDBConfig, encode_query_param
 from heliosdb.exceptions import (
-    HeliosDBError,
-    ConnectionError,
-    QueryError,
     AuthenticationError,
-    NotFoundError,
     ConflictError,
+    ConnectionError,
+    HeliosDBError,
+    NotFoundError,
+    NotSupportedError,
+    QueryError,
+    RateLimitError,
+    TimeoutError,
     ValidationError,
 )
-
-# SQLite-compatible connection wrapper (NEW)
-from heliosdb.HELIOSDB_SQLITE_CONNECTION_WRAPPER import (
-    connect,
-    ConnectionManager,
-    ConnectionPool,
-    Connection,
-    ConnectionConfig,
-    ConnectionMetrics,
-    ConnectionState,
+from heliosdb.hrana import AsyncPipelineTx, HranaStmtResult, PipelineTx, decode_hrana_value, encode_hrana_value
+from heliosdb.mcp import AnswerCardV1, AsyncCodeKBClient, AsyncMCPClient, CodeKBClient, MCPClient
+from heliosdb.memory import AgentMemory
+from heliosdb.models import (
+    ActiveQuery,
+    Branch as BranchModel,
+    BranchStats,
+    ChangeRecord,
+    ChatMessage,
+    ChatSession,
+    ChatSummary,
+    Column,
+    ColumnDefinition,
+    ContextWindow,
+    Document,
+    DocumentChunk,
+    DocumentSearchResult,
+    ExecuteResult,
+    HealthStatus,
+    IndexInfo,
+    InferredSchema,
+    MemoryMessage,
+    MemorySearchResult,
+    MergeConflict,
+    MergeResult,
+    NodeIdentity,
+    QueryResult,
+    ReadyStatus,
+    SchemaDiff,
+    SearchResult,
+    SessionInfo,
+    TableDataPage,
+    TableInfo,
+    TableSchema,
+    UsageStats,
+    VectorEntry,
+    VectorSearchResult,
+    VectorStore as VectorStoreModel,
+    VersionInfo,
 )
-from heliosdb.HELIOSDB_SQLITE_URI_PARSER import (
-    parse_uri,
-    URIParser,
-    ParsedURI,
-    URIScheme,
-    HeliosDBMode,
-    SQLiteOpenMode,
-    CacheMode,
+from heliosdb.proxy import (
+    AsyncProxySQLClient,
+    HeliosHintBuilder,
+    ProxyAdminClient,
+    ProxySQLClient,
+    ProxySQLResult,
+    build_proxy_dsn,
 )
+from heliosdb.rest_baas import AuthClient, PostgRESTQueryBuilder
+from heliosdb.sharding import (
+    TOTAL_SHARD_SLOTS,
+    ShardChar,
+    ShardDate,
+    ShardError,
+    ShardNumeric,
+    ShardTime,
+    ShardTimestamp,
+    ShardTimestamptz,
+    encode_hdb_slot_v1,
+    hash_hdb_slot_v1,
+    normalize_decimal_text,
+    parse_shard_error_detail,
+    shard_slot,
+    xxh64,
+)
+from heliosdb.vector import VectorStore
 
-__version__ = "3.0.0"
+__version__ = "4.0.0"
+
 __all__ = [
-    # Main client
-    "HeliosDB",
-    "HeliosDBConfig",
-    # Vector operations
-    "VectorStore",
-    # Agent memory
+    "__version__",
+    "ActiveQuery",
     "AgentMemory",
-    # Branching
+    "AnswerCardV1",
+    "AsyncCodeKBClient",
+    "AsyncHeliosDB",
+    "AsyncMCPClient",
+    "AsyncPipelineTx",
+    "AsyncProxySQLClient",
+    "AuthClient",
+    "AuthenticationError",
     "Branch",
     "BranchContext",
-    # Models
-    "QueryResult",
-    "TableInfo",
-    "TableSchema",
-    "ColumnDefinition",
-    "VectorSearchResult",
-    "MemoryMessage",
-    "Document",
+    "BranchModel",
+    "BranchStats",
+    "ChangeRecord",
+    "ChatMessage",
     "ChatSession",
-    # Exceptions
-    "HeliosDBError",
-    "ConnectionError",
-    "QueryError",
-    "AuthenticationError",
-    "NotFoundError",
+    "ChatSummary",
+    "CodeKBClient",
+    "Column",
+    "ColumnDefinition",
     "ConflictError",
+    "ConnectionError",
+    "ContextWindow",
+    "Document",
+    "DocumentChunk",
+    "DocumentSearchResult",
+    "ExecuteResult",
+    "HealthStatus",
+    "HeliosDB",
+    "HeliosDBConfig",
+    "HeliosDBError",
+    "HeliosHintBuilder",
+    "HranaStmtResult",
+    "IndexInfo",
+    "InferredSchema",
+    "MCPClient",
+    "MemoryMessage",
+    "MemorySearchResult",
+    "MergeConflict",
+    "MergeResult",
+    "NodeIdentity",
+    "NotFoundError",
+    "NotSupportedError",
+    "PipelineTx",
+    "PostgRESTQueryBuilder",
+    "ProxyAdminClient",
+    "ProxySQLClient",
+    "ProxySQLResult",
+    "QueryError",
+    "QueryResult",
+    "RateLimitError",
+    "ReadyStatus",
+    "SchemaDiff",
+    "SearchResult",
+    "SessionInfo",
+    "ShardChar",
+    "ShardDate",
+    "ShardError",
+    "ShardNumeric",
+    "ShardTime",
+    "ShardTimestamp",
+    "ShardTimestamptz",
+    "normalize_decimal_text",
+    "parse_shard_error_detail",
+    "TOTAL_SHARD_SLOTS",
+    "TableDataPage",
+    "TableInfo",
+    "TableQuery",
+    "TableSchema",
+    "TimeoutError",
+    "UsageStats",
     "ValidationError",
-    # SQLite-compatible connection wrapper
-    "connect",
-    "ConnectionManager",
-    "ConnectionPool",
-    "Connection",
-    "ConnectionConfig",
-    "ConnectionMetrics",
-    "ConnectionState",
-    # URI parser
-    "parse_uri",
-    "URIParser",
-    "ParsedURI",
-    "URIScheme",
-    "HeliosDBMode",
-    "SQLiteOpenMode",
-    "CacheMode",
+    "VectorEntry",
+    "VectorSearchResult",
+    "VectorStore",
+    "VectorStoreModel",
+    "VersionInfo",
+    "build_proxy_dsn",
+    "decode_hrana_value",
+    "encode_hdb_slot_v1",
+    "encode_hrana_value",
+    "encode_query_param",
+    "hash_hdb_slot_v1",
+    "shard_slot",
+    "xxh64",
 ]

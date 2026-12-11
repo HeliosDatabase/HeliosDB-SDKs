@@ -31,7 +31,7 @@ from setuptools.command.install import install
 
 # Package metadata (also defined in pyproject.toml)
 PACKAGE_NAME = "heliosdb-sqlite"
-PACKAGE_VERSION = "3.1.0"
+PACKAGE_VERSION = "3.2.0"
 PACKAGE_DESCRIPTION = (
     "SQLite-compatible interface for HeliosDB with vector search, "
     "encryption, and time-travel queries"
@@ -40,22 +40,24 @@ PACKAGE_DESCRIPTION = (
 # Paths
 ROOT_DIR = Path(__file__).parent.absolute()
 HELIOSDB_ROOT = ROOT_DIR.parent.parent
-CARGO_MANIFEST = HELIOSDB_ROOT / "Cargo.toml"
-TARGET_DIR = HELIOSDB_ROOT / "target" / "release"
+CARGO_MANIFEST = Path(os.environ["HELIOSDB_NANO_MANIFEST"]) if os.environ.get("HELIOSDB_NANO_MANIFEST") else None
+TARGET_DIR = (CARGO_MANIFEST.parent / "target" / "release") if CARGO_MANIFEST else (HELIOSDB_ROOT / "target" / "release")
 
 
 class BuildHeliosDBExtension(build_ext):
-    """Custom build extension to compile HeliosDB binary."""
+    """Custom build extension to optionally compile heliosdb-nano when HELIOSDB_NANO_MANIFEST is set."""
 
     def run(self) -> None:
-        """Build HeliosDB binary using Cargo."""
+        """Build HeliosDB Nano binary using Cargo when explicitly requested."""
+        if CARGO_MANIFEST is None:
+            super().run()
+            return
         if not CARGO_MANIFEST.exists():
             raise FileNotFoundError(
-                f"Cargo.toml not found at {CARGO_MANIFEST}. "
-                "Ensure HeliosDB repository structure is intact."
+                f"HELIOSDB_NANO_MANIFEST points to missing Cargo.toml: {CARGO_MANIFEST}"
             )
 
-        self.announce("Building HeliosDB binary with Cargo...", level=3)
+        self.announce("Building HeliosDB Nano binary with Cargo...", level=3)
 
         # Check for Rust toolchain
         try:
@@ -79,7 +81,7 @@ class BuildHeliosDBExtension(build_ext):
             "--manifest-path",
             str(CARGO_MANIFEST),
             "--bin",
-            "heliosdb",
+            "heliosdb-nano",
         ]
 
         # Add target triple for cross-compilation if needed
@@ -90,9 +92,9 @@ class BuildHeliosDBExtension(build_ext):
         # Run cargo build
         try:
             self.announce(f"Running: {' '.join(cargo_args)}", level=3)
-            subprocess.run(cargo_args, check=True, cwd=HELIOSDB_ROOT)
+            subprocess.run(cargo_args, check=True, cwd=CARGO_MANIFEST.parent)
         except subprocess.CalledProcessError as e:
-            raise RuntimeError(f"Failed to build HeliosDB binary: {e}")
+            raise RuntimeError(f"Failed to build HeliosDB Nano binary: {e}")
 
         # Copy binary to package
         self._copy_binary_to_package()
@@ -117,10 +119,10 @@ class BuildHeliosDBExtension(build_ext):
         # Binary name
         binary_name = f"heliosdb-{platform_name}-{arch}"
         if platform_name == "windows":
-            source_binary = TARGET_DIR / "heliosdb.exe"
+            source_binary = TARGET_DIR / "heliosdb-nano.exe"
             binary_name += ".exe"
         else:
-            source_binary = TARGET_DIR / "heliosdb"
+            source_binary = TARGET_DIR / "heliosdb-nano"
 
         if not source_binary.exists():
             raise FileNotFoundError(
@@ -255,7 +257,7 @@ if __name__ == "__main__":
         install_requires=get_requirements(),
         extras_require={
             "vector": [
-                "numpy>=1.20.0,<2.0",
+                "numpy>=1.20.0",
                 "scipy>=1.7.0",
             ],
             "pandas": [
@@ -281,7 +283,7 @@ if __name__ == "__main__":
                 "myst-parser>=2.0.0",
             ],
             "all": [
-                "numpy>=1.20.0,<2.0",
+                "numpy>=1.20.0",
                 "scipy>=1.7.0",
                 "pandas>=1.3.0",
                 "pyarrow>=10.0.0",

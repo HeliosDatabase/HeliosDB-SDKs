@@ -1,54 +1,33 @@
-"""HeliosDB integration for Microsoft AutoGen multi-agent framework.
+"""HeliosDB integration for Microsoft AutoGen multi-agent framework (v3.1.0)."""
 
-This package provides tools, agents, and utilities for using HeliosDB
-as a persistent memory and knowledge store in AutoGen multi-agent workflows.
-
-Example:
-    ```python
-    from autogen import AssistantAgent, UserProxyAgent
-    from heliosdb_autogen import HeliosDBAgent, HeliosDBTools, AgentMemoryManager
-
-    # Create HeliosDB-powered agent
-    db_agent = HeliosDBAgent(
-        name="db_assistant",
-        heliosdb_url="http://localhost:8080",
-        api_key="your-api-key"
-    )
-
-    # Or add HeliosDB tools to existing agents
-    tools = HeliosDBTools(heliosdb_url="http://localhost:8080")
-    assistant = AssistantAgent(
-        name="assistant",
-        llm_config={"tools": tools.get_tool_definitions()}
-    )
-    ```
-"""
-
-from .client import HeliosDBClient
-from .agents import HeliosDBAgent, DataAnalystAgent, RAGAgent
-from .tools import HeliosDBTools, HeliosDBToolkit
+from .client import HeliosDBClient, QueryResult, VectorSearchResult, encode_query_param
+from .agents import HeliosDBAgent, DataAnalystAgent, RAGAgent, create_agent_team
+from .tools import HeliosDBCodeKBTools, HeliosDBProxyTools, HeliosDBToolkit, HeliosDBTools
 from .memory import AgentMemoryManager, ConversationMemory, SemanticMemory
-from .retrievers import HeliosDBRetriever, HybridRetriever
-from .group_chat import HeliosDBGroupChatManager
+from .retrievers import HeliosDBRetriever, HybridRetriever, MultiStoreRetriever
+from .group_chat import ConversationCoordinator, HeliosDBGroupChatManager, PersistentGroupChat
 
-__version__ = "3.0.0"
+__version__ = "3.1.0"
 __all__ = [
-    # Client
     "HeliosDBClient",
-    # Agents
+    "QueryResult",
+    "VectorSearchResult",
+    "encode_query_param",
     "HeliosDBAgent",
     "DataAnalystAgent",
     "RAGAgent",
-    # Tools
+    "create_agent_team",
     "HeliosDBTools",
+    "HeliosDBProxyTools",
+    "HeliosDBCodeKBTools",
     "HeliosDBToolkit",
-    # Memory
     "AgentMemoryManager",
     "ConversationMemory",
     "SemanticMemory",
-    # Retrievers
     "HeliosDBRetriever",
     "HybridRetriever",
-    # Group Chat
+    "MultiStoreRetriever",
     "HeliosDBGroupChatManager",
+    "PersistentGroupChat",
+    "ConversationCoordinator",
 ]

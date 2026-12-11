@@ -6,8 +6,8 @@
  * Base error class for all HeliosDB errors
  */
 export class HeliosDBError extends Error {
-  readonly code?: string;
-  readonly details?: Record<string, unknown>;
+  readonly code?: string | undefined;
+  readonly details?: Record<string, unknown> | undefined;
 
   constructor(message: string, code?: string, details?: Record<string, unknown>) {
     super(message);
@@ -40,7 +40,7 @@ export class ConnectionError extends HeliosDBError {
  * Query execution error
  */
 export class QueryError extends HeliosDBError {
-  readonly sql?: string;
+  readonly sql?: string | undefined;
 
   constructor(message: string, sql?: string, details?: Record<string, unknown>) {
     super(message, 'QUERY_ERROR', details);
@@ -63,8 +63,8 @@ export class AuthenticationError extends HeliosDBError {
  * Resource not found error
  */
 export class NotFoundError extends HeliosDBError {
-  readonly resourceType?: string;
-  readonly resourceId?: string;
+  readonly resourceType?: string | undefined;
+  readonly resourceId?: string | undefined;
 
   constructor(
     message: string,
@@ -93,7 +93,7 @@ export class ConflictError extends HeliosDBError {
  * Validation error
  */
 export class ValidationError extends HeliosDBError {
-  readonly field?: string;
+  readonly field?: string | undefined;
 
   constructor(message: string, field?: string, details?: Record<string, unknown>) {
     super(message, 'VALIDATION_ERROR', details);
@@ -106,7 +106,7 @@ export class ValidationError extends HeliosDBError {
  * Timeout error
  */
 export class TimeoutError extends HeliosDBError {
-  readonly timeoutMs?: number;
+  readonly timeoutMs?: number | undefined;
 
   constructor(message: string, timeoutMs?: number, details?: Record<string, unknown>) {
     super(message, 'TIMEOUT', details);
@@ -119,7 +119,7 @@ export class TimeoutError extends HeliosDBError {
  * Rate limit error
  */
 export class RateLimitError extends HeliosDBError {
-  readonly retryAfter?: number;
+  readonly retryAfter?: number | undefined;
 
   constructor(message: string, retryAfter?: number, details?: Record<string, unknown>) {
     super(message, 'RATE_LIMIT_EXCEEDED', details);

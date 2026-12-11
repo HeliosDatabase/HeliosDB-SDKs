@@ -1,0 +1,53 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "HeliosDB SQL",
+  "scopeName": "source.hsql",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#hints" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#pipe_operator" },
+    { "include": "#keywords" },
+    { "include": "#functions" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-dash.hsql", "match": "--.*$" },
+        { "name": "comment.block.hsql", "begin": "/\\*(?!\\+)", "end": "\\*/" }
+      ]
+    },
+    "hints": {
+      "name": "comment.block.documentation.hint.hsql",
+      "begin": "/\\*\\+",
+      "end": "\\*/"
+    },
+    "strings": {
+      "patterns": [
+        { "name": "string.quoted.single.hsql", "begin": "'", "end": "'", "patterns": [{ "name": "constant.character.escape.hsql", "match": "''" }] },
+        { "name": "string.quoted.double.hsql", "begin": "\"", "end": "\"", "patterns": [{ "name": "constant.character.escape.hsql", "match": "\"\"" }] }
+      ]
+    },
+    "numbers": {
+      "name": "constant.numeric.hsql",
+      "match": "\\b[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?\\b"
+    },
+    "pipe_operator": {
+      "name": "keyword.operator.pipe.hsql",
+      "match": "\\|>"
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.other.heliosdb.hsql",
+          "match": "(?i)\\b(USE\\s+BRANCH|CREATE\\s+DATABASE\\s+BRANCH|AS\\s+OF\\s+TIMESTAMP|AS\\s+OF\\s+VERSION|FROM|WHERE|SELECT|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|DROP|ALTER|TABLE|BRANCH|MERGE|EXPLAIN|AGGREGATE|EXTEND|DROP|RENAME|JOIN|UNION|LIMIT|OFFSET|ORDER|BY|ASC|DESC|AND|OR|NOT|NULL|TRUE|FALSE|HNSW|VECTOR|PRIMARY|KEY)\\b"
+        }
+      ]
+    },
+    "functions": {
+      "name": "support.function.hsql",
+      "match": "(?i)\\b(COSINE_DISTANCE|EUCLIDEAN_DISTANCE|DOT_PRODUCT|COUNT|SUM|AVG|MIN|MAX|COALESCE)\\b"
+    }
+  }
+}

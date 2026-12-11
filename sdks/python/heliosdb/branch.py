@@ -1,270 +1,170 @@
-"""
-HeliosDB Branch operations.
-
-Provides Git-like branching for database isolation and experiments.
-"""
+"""Branching and fluent table query operations aligned with HeliosDB Nano v5."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Optional
 
-from heliosdb.models import QueryResult, MergeResult
+from heliosdb.models import MergeResult, QueryResult
 
 if TYPE_CHECKING:
     from heliosdb.client import HeliosDB
 
 
+def _quote_ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def normalize_merge_strategy(strategy: str) -> str:
+    """Normalize client merge strategy names to Nano v5 MergeStrategy values."""
+    mapping = {
+        "auto": "auto",
+        "three_way": "auto",
+        "fast_forward": "auto",
+        "manual": "manual",
+        "theirs": "theirs",
+        "target": "theirs",
+        "ours": "ours",
+        "source": "ours",
+    }
+    return mapping.get(strategy.lower(), strategy)
+
+
 class Branch:
-    """
-    Fluent API for branch operations.
-
-    Provides a builder pattern for querying and manipulating data
-    within a specific branch.
-
-    Example:
-        users = db.branches("main").table("users").select().where({"active": True}).limit(10).execute()
-    """
+    """Handle to a HeliosDB branch supporting queries, execution, diffs, and merges."""
 
     def __init__(self, client: "HeliosDB", name: str) -> None:
         self._client = client
-        self.name = name
+        self._name = name
 
-    def query(
-        self,
-        sql: str,
-        params: Optional[list[Any]] = None,
-        *,
-        timeout_ms: int = 30000,
-    ) -> QueryResult:
-        """Execute a SQL query on this branch."""
-        return self._client.query(sql, params, branch=self.name, timeout_ms=timeout_ms)
+    @property
+    def name(self) -> str:
+        return self._name
 
-    async def aquery(
-        self,
-        sql: str,
-        params: Optional[list[Any]] = None,
-        *,
-        timeout_ms: int = 30000,
-    ) -> QueryResult:
-        """Execute a SQL query on this branch (async)."""
-        return await self._client.aquery(sql, params, branch=self.name, timeout_ms=timeout_ms)
+    def query(self, sql: str, params: Optional[list[Any]] = None) -> QueryResult:
+        return self._client.query(sql, params=params, branch=self._name)
+
+    async def aquery(self, sql: str, params: Optional[list[Any]] = None) -> QueryResult:
+        return await self._client.aquery(sql, params=params, branch=self._name)
 
     def execute(self, sql: str, params: Optional[list[Any]] = None) -> int:
-        """Execute a SQL statement on this branch."""
-        return self._client.execute(sql, params, branch=self.name)
+        return self._client.execute(sql, params=params, branch=self._name)
 
     async def aexecute(self, sql: str, params: Optional[list[Any]] = None) -> int:
-        """Execute a SQL statement on this branch (async)."""
-        return await self._client.aexecute(sql, params, branch=self.name)
+        return await self._client.aexecute(sql, params=params, branch=self._name)
 
     def table(self, name: str) -> "TableQuery":
-        """Start a fluent query on a table."""
-        return TableQuery(self._client, self.name, name)
+        return TableQuery(self._client, self._name, name)
 
-    def merge_into(
-        self,
-        target: str = "main",
-        *,
-        strategy: str = "three_way",
-    ) -> MergeResult:
-        """
-        Merge this branch into target.
+    def diff(self, target: str = "main", *, table: Optional[str] = None) -> dict[str, Any]:
+        """Compare this branch against target via GET /v1/branches/{source}/diff."""
+        return self._client.diff_branch(self._name, target=target, table=table)
 
-        Args:
-            target: Target branch to merge into
-            strategy: Merge strategy (fast_forward, three_way, rebase)
-
-        Returns:
-            Merge result with conflicts if any
-        """
-        http_client = self._client._get_client()
-        payload = {
-            "target": target,
-            "strategy": strategy,
-        }
-        response = http_client.post(f"/v1/branches/{self.name}/merge", json=payload)
-        data = self._client._handle_response(response)
-        return MergeResult(**data)
+    def merge_into(self, target: str = "main", strategy: str = "auto") -> MergeResult:
+        """Merge this branch into target via POST /v1/branches/{source}/merge."""
+        return self._client.merge_branch(self._name, target=target, strategy=strategy)
 
     def to_dataframe(self, table: str) -> Any:
-        """
-        Load entire table as pandas DataFrame.
-
-        Args:
-            table: Table name
-
-        Returns:
-            pandas DataFrame
-        """
-        result = self.query(f'SELECT * FROM "{table}"')
-        return result.to_dataframe()
+        return self.query(f"SELECT * FROM {_quote_ident(table)}").to_dataframe()
 
     def __repr__(self) -> str:
-        return f"Branch({self.name!r})"
+        return f"Branch(name={self._name!r})"
 
 
 class BranchContext:
-    """
-    Context manager for branch operations.
+    """Scoped context manager returned by HeliosDB.branch(...)."""
 
-    Used with db.branch() for automatic cleanup.
-    """
-
-    def __init__(
-        self,
-        client: "HeliosDB",
-        name: str,
-        parent: str,
-        auto_cleanup: bool,
-    ) -> None:
+    def __init__(self, client: "HeliosDB", branch: Branch, delete_on_exit: bool = False) -> None:
         self._client = client
-        self.name = name
-        self.parent = parent
-        self._auto_cleanup = auto_cleanup
-        self._merged = False
+        self._branch = branch
+        self._delete_on_exit = delete_on_exit
 
-    def query(
-        self,
-        sql: str,
-        params: Optional[list[Any]] = None,
-        *,
-        timeout_ms: int = 30000,
-    ) -> QueryResult:
-        """Execute a SQL query on this branch."""
-        return self._client.query(sql, params, branch=self.name, timeout_ms=timeout_ms)
+    @property
+    def name(self) -> str:
+        return self._branch.name
+
+    def query(self, sql: str, params: Optional[list[Any]] = None) -> QueryResult:
+        return self._branch.query(sql, params=params)
 
     def execute(self, sql: str, params: Optional[list[Any]] = None) -> int:
-        """Execute a SQL statement on this branch."""
-        return self._client.execute(sql, params, branch=self.name)
+        return self._branch.execute(sql, params=params)
 
-    def merge(self, strategy: str = "three_way") -> MergeResult:
-        """
-        Merge this branch into parent.
+    def diff(self, target: str = "main", *, table: Optional[str] = None) -> dict[str, Any]:
+        return self._branch.diff(target=target, table=table)
 
-        Args:
-            strategy: Merge strategy
-
-        Returns:
-            Merge result
-        """
-        http_client = self._client._get_client()
-        payload = {
-            "target": self.parent,
-            "strategy": strategy,
-        }
-        response = http_client.post(f"/v1/branches/{self.name}/merge", json=payload)
-        data = self._client._handle_response(response)
-        self._merged = True
-        return MergeResult(**data)
+    def merge(self, target: str = "main", strategy: str = "auto") -> MergeResult:
+        return self._branch.merge_into(target=target, strategy=strategy)
 
     def __repr__(self) -> str:
-        return f"BranchContext({self.name!r}, parent={self.parent!r})"
+        return f"BranchContext(branch={self._branch.name!r})"
 
 
 class TableQuery:
-    """
-    Fluent query builder for table operations.
-
-    Example:
-        result = db.branches("main").table("users") \
-            .select(["id", "name", "email"]) \
-            .where({"active": True}) \
-            .order_by("created_at", descending=True) \
-            .limit(10) \
-            .execute()
-    """
+    """Fluent SQL builder bound to a specific branch and table."""
 
     def __init__(self, client: "HeliosDB", branch: str, table: str) -> None:
         self._client = client
         self._branch = branch
         self._table = table
-        self._select_columns: Optional[list[str]] = None
-        self._where_clause: Optional[dict[str, Any]] = None
-        self._order_by_column: Optional[str] = None
-        self._order_descending: bool = False
-        self._limit_value: Optional[int] = None
-        self._offset_value: Optional[int] = None
+        self._columns: Optional[list[str]] = None
+        self._conditions: dict[str, Any] = {}
+        self._order_col: Optional[str] = None
+        self._order_desc = False
+        self._limit: Optional[int] = None
+        self._offset: Optional[int] = None
 
     def select(self, columns: Optional[list[str]] = None) -> "TableQuery":
-        """Select specific columns (or all if None)."""
-        self._select_columns = columns
+        self._columns = columns
         return self
 
     def where(self, conditions: dict[str, Any]) -> "TableQuery":
-        """Add WHERE conditions."""
-        self._where_clause = conditions
+        self._conditions.update(conditions)
         return self
 
     def order_by(self, column: str, *, descending: bool = False) -> "TableQuery":
-        """Add ORDER BY clause."""
-        self._order_by_column = column
-        self._order_descending = descending
+        self._order_col = column
+        self._order_desc = descending
         return self
 
     def limit(self, n: int) -> "TableQuery":
-        """Limit number of results."""
-        self._limit_value = n
+        self._limit = n
         return self
 
     def offset(self, n: int) -> "TableQuery":
-        """Offset results."""
-        self._offset_value = n
+        self._offset = n
         return self
 
     def _build_sql(self) -> tuple[str, list[Any]]:
-        """Build SQL query from builder state."""
-        # SELECT clause
-        if self._select_columns:
-            cols = ", ".join(f'"{c}"' for c in self._select_columns)
-        else:
-            cols = "*"
-
-        sql = f'SELECT {cols} FROM "{self._table}"'
+        cols = ", ".join(_quote_ident(c) for c in self._columns) if self._columns else "*"
+        sql = f"SELECT {cols} FROM {_quote_ident(self._table)}"
         params: list[Any] = []
-
-        # WHERE clause
-        if self._where_clause:
-            conditions = []
-            for i, (key, value) in enumerate(self._where_clause.items(), start=1):
-                conditions.append(f'"{key}" = ${i}')
-                params.append(value)
-            sql += " WHERE " + " AND ".join(conditions)
-
-        # ORDER BY clause
-        if self._order_by_column:
-            direction = "DESC" if self._order_descending else "ASC"
-            sql += f' ORDER BY "{self._order_by_column}" {direction}'
-
-        # LIMIT clause
-        if self._limit_value is not None:
-            sql += f" LIMIT {self._limit_value}"
-
-        # OFFSET clause
-        if self._offset_value is not None:
-            sql += f" OFFSET {self._offset_value}"
-
+        if self._conditions:
+            clauses = []
+            for idx, (col, val) in enumerate(self._conditions.items(), start=1):
+                clauses.append(f"{_quote_ident(col)} = ${idx}")
+                params.append(val)
+            sql += " WHERE " + " AND ".join(clauses)
+        if self._order_col:
+            direction = "DESC" if self._order_desc else "ASC"
+            sql += f" ORDER BY {_quote_ident(self._order_col)} {direction}"
+        if self._limit is not None:
+            sql += f" LIMIT {int(self._limit)}"
+        if self._offset is not None:
+            sql += f" OFFSET {int(self._offset)}"
         return sql, params
 
     def execute(self) -> QueryResult:
-        """Execute the query and return results."""
         sql, params = self._build_sql()
-        return self._client.query(sql, params, branch=self._branch)
+        return self._client.query(sql, params=params, branch=self._branch)
 
     async def aexecute(self) -> QueryResult:
-        """Execute the query and return results (async)."""
         sql, params = self._build_sql()
-        return await self._client.aquery(sql, params, branch=self._branch)
+        return await self._client.aquery(sql, params=params, branch=self._branch)
 
     def to_dataframe(self) -> Any:
-        """Execute query and return as pandas DataFrame."""
-        result = self.execute()
-        return result.to_dataframe()
+        return self.execute().to_dataframe()
 
     def to_dicts(self) -> list[dict[str, Any]]:
-        """Execute query and return as list of dicts."""
-        result = self.execute()
-        return result.to_dicts()
+        return self.execute().to_dicts()
 
     def __repr__(self) -> str:
-        sql, _ = self._build_sql()
-        return f"TableQuery({sql!r})"
+        return f"TableQuery(branch={self._branch!r}, table={self._table!r})"

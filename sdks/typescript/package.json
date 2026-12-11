@@ -1,15 +1,15 @@
 {
   "name": "@heliosdb/client",
-  "version": "3.0.0",
-  "description": "Official TypeScript/JavaScript SDK for HeliosDB - AI-native embedded database",
+  "version": "4.0.0",
+  "description": "Official TypeScript/JavaScript SDK for HeliosDB Nano v5, Proxy v3.3.2, and CodeKB-MCP v0.3.0",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/index.d.ts",
       "import": "./dist/index.mjs",
-      "require": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "require": "./dist/index.js"
     }
   },
   "files": [

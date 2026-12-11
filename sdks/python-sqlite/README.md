@@ -73,10 +73,10 @@ pip install "heliosdb-sqlite[all] @ git+https://github.com/HeliosDatabase/Helios
 
 ```bash
 python -c "import heliosdb_sqlite; print(heliosdb_sqlite.__version__)"
-# Output: 3.1.0
+# Output: 3.2.0
 
-# Run comprehensive tests
-python -m heliosdb_sqlite.cli check
+# Run self-check against local heliosdb-nano or embedded binding
+heliosdb-sqlite-check
 ```
 
 ---
@@ -580,6 +580,17 @@ finally:
 | **Branching** | ❌ | ✅ Git-like workflows |
 | **PostgreSQL Types** | ❌ | ✅ JSONB, UUID, VECTOR |
 | **Performance** | Fast | Fast + SIMD |
+
+---
+
+## New in 3.2.0 (Nano v5.0.1 & Proxy v3.3.2)
+
+- **`conn.iterdump()` & `conn.backup(target)`**: Reconstructs schema DDL via `information_schema.tables` and `PRAGMA table_info`, emits `INSERT INTO` rows inside a transaction, and supports sqlite3-compatible backups.
+- **`conn.switch_branch(branch_name)`**: Switches the active connection branch via `USE BRANCH <name>` and clears cached schema/decltype metadata cleanly.
+- **`conn.pipe_query(pipe_sql, parameters=())`**: Executes Nano v5 pipe-syntax queries (`FROM t |> WHERE ...`).
+- **`read_only=True` embedded binding support**: Passes `open_read_only=True` directly to `heliosdb-nano-embedded` when available.
+- **Proxy RYW & multi-tenancy helpers**: `conn.set_tenant(tenant_id)`, `conn.get_resume_token()`, and `conn.set_resume_token(token)`.
+- **Self-contained CLI verification**: Run `heliosdb-sqlite-check` (`heliosdb_sqlite.cli:check_installation`) to validate runtime detection and basic CRUD/`iterdump` checks.
 
 ---
 

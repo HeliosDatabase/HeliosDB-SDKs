@@ -1,7 +1,7 @@
 {
   "name": "n8n-nodes-heliosdb",
-  "version": "3.0.0",
-  "description": "n8n nodes for HeliosDB - AI-native embedded database",
+  "version": "3.1.0",
+  "description": "n8n nodes for HeliosDB Nano v5, Proxy v3.3.2, and CodeKB-MCP v0.3.0",
   "license": "Apache-2.0",
   "homepage": "https://github.com/HeliosDatabase/HeliosDB-SDKs/tree/main/integrations/n8n",
   "repository": {
@@ -11,7 +11,7 @@
   },
   "main": "dist/index.js",
   "scripts": {
-    "build": "tsc && gulp build:icons",
+    "build": "tsc && cp src/nodes/HeliosDb/heliosdb.svg dist/nodes/HeliosDb/heliosdb.svg",
     "dev": "tsc --watch",
     "lint": "eslint . --ext .ts",
     "prepublishOnly": "npm run build"
@@ -30,7 +30,6 @@
   },
   "devDependencies": {
     "@types/node": "^20.10.0",
-    "gulp": "^4.0.2",
     "n8n-workflow": "^1.20.0",
     "typescript": "^5.3.0"
   },

@@ -1,31 +1,18 @@
 {
   "name": "HeliosDB",
-  "version": "2.8.0",
+  "version": "3.0.0",
   "type": "rest_api",
-  "description": "AI-native embedded database with vector search, branching, and agent memory",
+  "description": "HeliosDB Nano v5.0.1, Proxy v3.3.2, and CodeKB-MCP v0.3.0 datasource templates",
 
   "connection": {
     "fields": [
-      {
-        "name": "baseUrl",
-        "label": "HeliosDB URL",
-        "type": "string",
-        "required": true,
-        "placeholder": "https://your-instance.example.com",
-        "description": "Your HeliosDB instance URL"
-      },
-      {
-        "name": "apiKey",
-        "label": "API Key",
-        "type": "password",
-        "required": false,
-        "description": "API key for authentication (if enabled)"
-      }
+      { "name": "baseUrl", "label": "HeliosDB Nano URL", "type": "string", "required": true, "placeholder": "http://127.0.0.1:8080" },
+      { "name": "apiKey", "label": "API Key", "type": "password", "required": false },
+      { "name": "proxyUrl", "label": "HeliosDB Proxy URL", "type": "string", "required": false, "placeholder": "http://127.0.0.1:9093" },
+      { "name": "tenantId", "label": "Proxy Tenant ID", "type": "string", "required": false },
+      { "name": "codekbMcpUrl", "label": "CodeKB-MCP Endpoint", "type": "string", "required": false, "placeholder": "http://127.0.0.1:8765/mcp" }
     ],
-    "test": {
-      "method": "GET",
-      "path": "/health"
-    }
+    "test": { "method": "GET", "path": "/health" }
   },
 
   "authentication": {
@@ -37,228 +24,106 @@
   "queries": {
     "executeQuery": {
       "name": "Execute SQL Query",
-      "description": "Execute a SQL query against HeliosDB",
+      "description": "Execute a SQL query via Nano v5 /query",
       "method": "POST",
       "path": "/v1/branches/{{branch}}/query",
       "parameters": [
-        {
-          "name": "sql",
-          "label": "SQL Query",
-          "type": "sql",
-          "required": true
-        },
-        {
-          "name": "branch",
-          "label": "Branch",
-          "type": "string",
-          "default": "main"
-        },
-        {
-          "name": "params",
-          "label": "Query Parameters",
-          "type": "json",
-          "default": "[]"
-        }
+        { "name": "sql", "label": "SQL Query", "type": "sql", "required": true },
+        { "name": "branch", "label": "Branch", "type": "string", "default": "main" },
+        { "name": "params", "label": "Tagged Parameters", "type": "json", "default": "[]" }
       ],
-      "body": {
-        "sql": "{{sql}}",
-        "params": "{{params}}"
-      },
+      "body": { "sql": "{{sql}}", "params": "{{params}}" },
       "transform": "return data.rows;"
+    },
+
+    "executeStatement": {
+      "name": "Execute SQL Statement",
+      "description": "Execute DDL/DML statement via Nano v5 /execute",
+      "method": "POST",
+      "path": "/v1/branches/{{branch}}/execute",
+      "parameters": [
+        { "name": "sql", "label": "SQL Statement", "type": "sql", "required": true },
+        { "name": "branch", "label": "Branch", "type": "string", "default": "main" },
+        { "name": "params", "label": "Tagged Parameters", "type": "json", "default": "[]" }
+      ],
+      "body": { "sql": "{{sql}}", "params": "{{params}}" }
     },
 
     "listTables": {
       "name": "List Tables",
-      "description": "Get all tables in the database",
-      "method": "POST",
-      "path": "/v1/branches/{{branch}}/query",
-      "parameters": [
-        {
-          "name": "branch",
-          "label": "Branch",
-          "type": "string",
-          "default": "main"
-        }
-      ],
-      "body": {
-        "sql": "SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name",
-        "params": []
-      },
-      "transform": "return data.rows;"
+      "description": "Get all tables in a branch via /v1/:branch/tables",
+      "method": "GET",
+      "path": "/v1/{{branch}}/tables",
+      "parameters": [{ "name": "branch", "label": "Branch", "type": "string", "default": "main" }],
+      "transform": "return data.tables;"
     },
 
     "getTableSchema": {
-      "name": "Get Table Schema",
-      "description": "Get column information for a table",
-      "method": "POST",
-      "path": "/v1/branches/{{branch}}/query",
+      "name": "Get Table Schema & Rows",
+      "description": "Inspect columns and sample rows via /v1/:branch/tables/:table/data",
+      "method": "GET",
+      "path": "/v1/{{branch}}/tables/{{table}}/data?limit=0&include_total=true",
       "parameters": [
-        {
-          "name": "table",
-          "label": "Table Name",
-          "type": "string",
-          "required": true
-        },
-        {
-          "name": "branch",
-          "label": "Branch",
-          "type": "string",
-          "default": "main"
-        }
+        { "name": "table", "label": "Table Name", "type": "string", "required": true },
+        { "name": "branch", "label": "Branch", "type": "string", "default": "main" }
       ],
-      "body": {
-        "sql": "SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_name = $1 ORDER BY ordinal_position",
-        "params": ["{{table}}"]
-      },
-      "transform": "return data.rows;"
+      "transform": "return data.columns;"
     },
 
     "insertRow": {
       "name": "Insert Row",
-      "description": "Insert a new row into a table",
+      "description": "Insert row(s) via /v1/:branch/tables/:table/data",
       "method": "POST",
-      "path": "/v1/branches/{{branch}}/tables/{{table}}/data",
+      "path": "/v1/{{branch}}/tables/{{table}}/data",
       "parameters": [
-        {
-          "name": "table",
-          "label": "Table Name",
-          "type": "string",
-          "required": true
-        },
-        {
-          "name": "data",
-          "label": "Row Data",
-          "type": "json",
-          "required": true,
-          "description": "JSON object with column values"
-        },
-        {
-          "name": "branch",
-          "label": "Branch",
-          "type": "string",
-          "default": "main"
-        }
+        { "name": "table", "label": "Table Name", "type": "string", "required": true },
+        { "name": "data", "label": "Row Data", "type": "json", "required": true },
+        { "name": "branch", "label": "Branch", "type": "string", "default": "main" }
       ],
-      "body": {
-        "rows": ["{{data}}"]
-      }
+      "body": { "rows": ["{{data}}"] }
     },
 
     "updateRows": {
       "name": "Update Rows",
-      "description": "Update rows matching a condition",
-      "method": "POST",
-      "path": "/v1/branches/{{branch}}/query",
+      "description": "Update rows via /v1/:branch/tables/:table/data PUT",
+      "method": "PUT",
+      "path": "/v1/{{branch}}/tables/{{table}}/data",
       "parameters": [
-        {
-          "name": "table",
-          "label": "Table Name",
-          "type": "string",
-          "required": true
-        },
-        {
-          "name": "set",
-          "label": "SET Clause",
-          "type": "string",
-          "required": true,
-          "placeholder": "column1 = 'value1', column2 = 'value2'"
-        },
-        {
-          "name": "where",
-          "label": "WHERE Clause",
-          "type": "string",
-          "required": true,
-          "placeholder": "id = 1"
-        },
-        {
-          "name": "branch",
-          "label": "Branch",
-          "type": "string",
-          "default": "main"
-        }
+        { "name": "table", "label": "Table Name", "type": "string", "required": true },
+        { "name": "values", "label": "Column Values (JSON)", "type": "json", "required": true },
+        { "name": "filter", "label": "Filter Expression", "type": "string", "required": true },
+        { "name": "branch", "label": "Branch", "type": "string", "default": "main" }
       ],
-      "body": {
-        "sql": "UPDATE {{table}} SET {{set}} WHERE {{where}}",
-        "params": []
-      }
+      "body": { "values": "{{values}}", "filter": "{{filter}}" }
     },
 
     "deleteRows": {
       "name": "Delete Rows",
-      "description": "Delete rows matching a condition",
-      "method": "POST",
-      "path": "/v1/branches/{{branch}}/query",
+      "description": "Delete rows via /v1/:branch/tables/:table/data DELETE",
+      "method": "DELETE",
+      "path": "/v1/{{branch}}/tables/{{table}}/data",
       "parameters": [
-        {
-          "name": "table",
-          "label": "Table Name",
-          "type": "string",
-          "required": true
-        },
-        {
-          "name": "where",
-          "label": "WHERE Clause",
-          "type": "string",
-          "required": true,
-          "placeholder": "id = 1"
-        },
-        {
-          "name": "branch",
-          "label": "Branch",
-          "type": "string",
-          "default": "main"
-        }
+        { "name": "table", "label": "Table Name", "type": "string", "required": true },
+        { "name": "filter", "label": "Filter Expression", "type": "string", "required": true },
+        { "name": "branch", "label": "Branch", "type": "string", "default": "main" }
       ],
-      "body": {
-        "sql": "DELETE FROM {{table}} WHERE {{where}}",
-        "params": []
-      }
+      "body": { "filter": "{{filter}}" }
     },
 
     "vectorSearch": {
       "name": "Vector Search",
-      "description": "Search for similar documents using semantic similarity",
+      "description": "Search for similar documents using /search/text",
       "method": "POST",
       "path": "/v1/vectors/stores/{{storeName}}/search/text",
       "parameters": [
-        {
-          "name": "storeName",
-          "label": "Vector Store",
-          "type": "string",
-          "required": true
-        },
-        {
-          "name": "query",
-          "label": "Search Query",
-          "type": "string",
-          "required": true
-        },
-        {
-          "name": "topK",
-          "label": "Max Results",
-          "type": "number",
-          "default": 10
-        },
-        {
-          "name": "minScore",
-          "label": "Minimum Score",
-          "type": "number",
-          "default": 0.7
-        },
-        {
-          "name": "filter",
-          "label": "Metadata Filter",
-          "type": "json",
-          "default": "{}"
-        }
+        { "name": "storeName", "label": "Vector Store", "type": "string", "required": true },
+        { "name": "query", "label": "Search Query", "type": "string", "required": true },
+        { "name": "topK", "label": "Max Results", "type": "number", "default": 10 },
+        { "name": "minScore", "label": "Minimum Score", "type": "number", "default": 0.7 },
+        { "name": "filter", "label": "Metadata Filter", "type": "json", "default": "{}" }
       ],
-      "body": {
-        "text": "{{query}}",
-        "top_k": "{{topK}}",
-        "min_score": "{{minScore}}",
-        "filter": "{{filter}}"
-      },
-      "transform": "return data.results;"
+      "body": { "text": "{{query}}", "top_k": "{{topK}}", "min_score": "{{minScore}}", "filter": "{{filter}}" },
+      "transform": "return (data.data || data).results;"
     },
 
     "storeDocument": {
@@ -267,29 +132,12 @@
       "method": "POST",
       "path": "/v1/vectors/stores/{{storeName}}/texts",
       "parameters": [
-        {
-          "name": "storeName",
-          "label": "Vector Store",
-          "type": "string",
-          "required": true
-        },
-        {
-          "name": "text",
-          "label": "Text Content",
-          "type": "text",
-          "required": true
-        },
-        {
-          "name": "metadata",
-          "label": "Metadata",
-          "type": "json",
-          "default": "{}"
-        }
+        { "name": "storeName", "label": "Vector Store", "type": "string", "required": true },
+        { "name": "text", "label": "Text Content", "type": "text", "required": true },
+        { "name": "metadata", "label": "Metadata", "type": "json", "default": "{}" }
       ],
-      "body": {
-        "texts": ["{{text}}"],
-        "metadatas": ["{{metadata}}"]
-      }
+      "body": { "texts": ["{{text}}"], "metadatas": ["{{metadata}}"] },
+      "transform": "return data.data || data;"
     },
 
     "listVectorStores": {
@@ -297,7 +145,7 @@
       "description": "Get all vector stores",
       "method": "GET",
       "path": "/v1/vectors/stores",
-      "transform": "return data.data;"
+      "transform": "return data.data || data;"
     },
 
     "createVectorStore": {
@@ -306,31 +154,12 @@
       "method": "POST",
       "path": "/v1/vectors/stores",
       "parameters": [
-        {
-          "name": "name",
-          "label": "Store Name",
-          "type": "string",
-          "required": true
-        },
-        {
-          "name": "dimensions",
-          "label": "Vector Dimensions",
-          "type": "number",
-          "default": 1536
-        },
-        {
-          "name": "metric",
-          "label": "Distance Metric",
-          "type": "select",
-          "options": ["cosine", "euclidean", "dot"],
-          "default": "cosine"
-        }
+        { "name": "name", "label": "Store Name", "type": "string", "required": true },
+        { "name": "dimensions", "label": "Vector Dimensions", "type": "number", "default": 1536 },
+        { "name": "metric", "label": "Distance Metric", "type": "select", "options": ["cosine", "euclidean", "dot_product"], "default": "cosine" }
       ],
-      "body": {
-        "name": "{{name}}",
-        "dimensions": "{{dimensions}}",
-        "metric": "{{metric}}"
-      }
+      "body": { "name": "{{name}}", "dimensions": "{{dimensions}}", "metric": "{{metric}}" },
+      "transform": "return data.data || data;"
     },
 
     "agentMemoryLoad": {
@@ -339,22 +168,10 @@
       "method": "GET",
       "path": "/v1/agents/memory/{{sessionId}}/messages",
       "parameters": [
-        {
-          "name": "sessionId",
-          "label": "Session ID",
-          "type": "string",
-          "required": true
-        },
-        {
-          "name": "limit",
-          "label": "Message Limit",
-          "type": "number",
-          "default": 50
-        }
+        { "name": "sessionId", "label": "Session ID", "type": "string", "required": true },
+        { "name": "limit", "label": "Message Limit", "type": "number", "default": 50 }
       ],
-      "queryParams": {
-        "limit": "{{limit}}"
-      },
+      "queryParams": { "limit": "{{limit}}" },
       "transform": "return data.messages;"
     },
 
@@ -364,30 +181,11 @@
       "method": "POST",
       "path": "/v1/agents/memory/{{sessionId}}/add",
       "parameters": [
-        {
-          "name": "sessionId",
-          "label": "Session ID",
-          "type": "string",
-          "required": true
-        },
-        {
-          "name": "role",
-          "label": "Role",
-          "type": "select",
-          "options": ["user", "assistant", "system"],
-          "required": true
-        },
-        {
-          "name": "content",
-          "label": "Message Content",
-          "type": "text",
-          "required": true
-        }
+        { "name": "sessionId", "label": "Session ID", "type": "string", "required": true },
+        { "name": "role", "label": "Role", "type": "select", "options": ["user", "assistant", "system"], "required": true },
+        { "name": "content", "label": "Message Content", "type": "text", "required": true }
       ],
-      "body": {
-        "role": "{{role}}",
-        "content": "{{content}}"
-      }
+      "body": { "role": "{{role}}", "content": "{{content}}" }
     },
 
     "agentMemorySearch": {
@@ -396,29 +194,11 @@
       "method": "POST",
       "path": "/v1/agents/memory/{{sessionId}}/search",
       "parameters": [
-        {
-          "name": "sessionId",
-          "label": "Session ID",
-          "type": "string",
-          "required": true
-        },
-        {
-          "name": "query",
-          "label": "Search Query",
-          "type": "string",
-          "required": true
-        },
-        {
-          "name": "topK",
-          "label": "Max Results",
-          "type": "number",
-          "default": 10
-        }
+        { "name": "sessionId", "label": "Session ID", "type": "string", "required": true },
+        { "name": "query", "label": "Search Query", "type": "string", "required": true },
+        { "name": "limit", "label": "Max Results", "type": "number", "default": 10 }
       ],
-      "body": {
-        "query": "{{query}}",
-        "top_k": "{{topK}}"
-      },
+      "body": { "query": "{{query}}", "limit": "{{limit}}" },
       "transform": "return data.results;"
     },
 
@@ -436,23 +216,10 @@
       "method": "POST",
       "path": "/v1/branches",
       "parameters": [
-        {
-          "name": "name",
-          "label": "Branch Name",
-          "type": "string",
-          "required": true
-        },
-        {
-          "name": "fromBranch",
-          "label": "Source Branch",
-          "type": "string",
-          "default": "main"
-        }
+        { "name": "name", "label": "Branch Name", "type": "string", "required": true },
+        { "name": "fromBranch", "label": "Parent Branch", "type": "string", "default": "main" }
       ],
-      "body": {
-        "name": "{{name}}",
-        "from_branch": "{{fromBranch}}"
-      }
+      "body": { "name": "{{name}}", "parent": "{{fromBranch}}" }
     },
 
     "mergeBranch": {
@@ -461,118 +228,89 @@
       "method": "POST",
       "path": "/v1/branches/{{sourceBranch}}/merge",
       "parameters": [
-        {
-          "name": "sourceBranch",
-          "label": "Source Branch",
-          "type": "string",
-          "required": true
-        },
-        {
-          "name": "targetBranch",
-          "label": "Target Branch",
-          "type": "string",
-          "default": "main"
-        }
+        { "name": "sourceBranch", "label": "Source Branch", "type": "string", "required": true },
+        { "name": "targetBranch", "label": "Target Branch", "type": "string", "default": "main" }
       ],
-      "body": {
-        "target": "{{targetBranch}}"
-      }
+      "body": { "target": "{{targetBranch}}", "strategy": "auto" }
     },
 
     "timeTravelQuery": {
-      "name": "Time Travel Query",
-      "description": "Query data at a specific point in time",
-      "method": "POST",
-      "path": "/v1/branches/{{branch}}/query",
+      "name": "Time Travel Table Query",
+      "description": "Read historical table rows via as_of timestamp parameter",
+      "method": "GET",
+      "path": "/v1/{{branch}}/tables/{{table}}/data?as_of={{timestamp}}",
       "parameters": [
-        {
-          "name": "sql",
-          "label": "SQL Query",
-          "type": "sql",
-          "required": true
-        },
-        {
-          "name": "timestamp",
-          "label": "Point in Time",
-          "type": "datetime",
-          "required": true
-        },
-        {
-          "name": "branch",
-          "label": "Branch",
-          "type": "string",
-          "default": "main"
-        }
+        { "name": "table", "label": "Table Name", "type": "string", "required": true },
+        { "name": "timestamp", "label": "Point in Time (RFC3339)", "type": "datetime", "required": true },
+        { "name": "branch", "label": "Branch", "type": "string", "default": "main" }
       ],
-      "body": {
-        "sql": "{{sql}}",
-        "as_of_timestamp": "{{timestamp}}"
-      },
       "transform": "return data.rows;"
     },
 
     "chatCompletion": {
       "name": "RAG Chat Completion",
-      "description": "Chat with RAG-enabled response using your data",
+      "description": "Chat with RAG-enabled response using your vector stores",
       "method": "POST",
       "path": "/v1/chat/completions",
       "parameters": [
-        {
-          "name": "message",
-          "label": "User Message",
-          "type": "text",
-          "required": true
-        },
-        {
-          "name": "vectorStore",
-          "label": "Vector Store (for RAG)",
-          "type": "string"
-        },
-        {
-          "name": "systemPrompt",
-          "label": "System Prompt",
-          "type": "text",
-          "default": "You are a helpful assistant."
-        }
+        { "name": "message", "label": "User Message", "type": "text", "required": true },
+        { "name": "vectorStore", "label": "Vector Store (for RAG)", "type": "string" },
+        { "name": "systemPrompt", "label": "System Prompt", "type": "text", "default": "You are a helpful assistant." }
       ],
       "body": {
         "messages": [
-          {"role": "system", "content": "{{systemPrompt}}"},
-          {"role": "user", "content": "{{message}}"}
+          { "role": "system", "content": "{{systemPrompt}}" },
+          { "role": "user", "content": "{{message}}" }
         ],
-        "rag": {
-          "enabled": true,
-          "store": "{{vectorStore}}"
-        }
+        "rag": { "vector_stores": ["{{vectorStore}}"], "top_k": 5, "include_sources": true }
       },
       "transform": "return data.choices[0].message;"
     },
 
     "naturalLanguageQuery": {
-      "name": "Natural Language Query",
-      "description": "Query database using natural language",
+      "name": "Natural Language to SQL",
+      "description": "Generate SQL via /v1/chat/completions",
       "method": "POST",
-      "path": "/v1/nl/query",
+      "path": "/v1/chat/completions",
       "parameters": [
-        {
-          "name": "question",
-          "label": "Question",
-          "type": "text",
-          "required": true,
-          "placeholder": "What are the top 10 customers by revenue?"
-        },
-        {
-          "name": "branch",
-          "label": "Branch",
-          "type": "string",
-          "default": "main"
-        }
+        { "name": "question", "label": "Question", "type": "text", "required": true },
+        { "name": "schemaHint", "label": "Table Schema Summary", "type": "text", "default": "" }
       ],
       "body": {
-        "question": "{{question}}",
-        "branch": "{{branch}}"
+        "messages": [
+          { "role": "system", "content": "Generate a single SQL SELECT query for HeliosDB Nano. Output raw SQL only." },
+          { "role": "user", "content": "Tables: {{schemaHint}}\nQuestion: {{question}}" }
+        ],
+        "temperature": 0
       },
-      "transform": "return { sql: data.sql, results: data.rows };"
+      "transform": "return { sql: data.choices[0].message.content };"
+    },
+
+    "proxySql": {
+      "name": "Proxy Execute SQL",
+      "description": "Execute SQL against HeliosDB Proxy (:9093/sql)",
+      "method": "POST",
+      "url": "{{proxyUrl}}/sql",
+      "headers": { "X-Helios-Tenant": "{{tenantId}}" },
+      "parameters": [{ "name": "sql", "label": "SQL Query", "type": "sql", "required": true }],
+      "body": { "query": "{{sql}}" },
+      "transform": "return data.rows;"
+    },
+
+    "codekbAsk": {
+      "name": "CodeKB Ask",
+      "description": "Query CodeKB-MCP v0.3.0 helios gateway",
+      "method": "POST",
+      "url": "{{codekbMcpUrl}}",
+      "headers": { "Accept": "application/json, text/event-stream" },
+      "parameters": [{ "name": "query", "label": "Question", "type": "text", "required": true }],
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "helios", "arguments": { "action": "ask", "args": { "question": "{{query}}" } } }
+      },
+      "transform": "return JSON.parse(data.result.content[0].text);"
     }
   },
 

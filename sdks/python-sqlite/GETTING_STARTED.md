@@ -24,8 +24,9 @@ or set `HELIOSDB_BINARY` to its full path.
 2. **HeliosDB binary** in your PATH
 
 ```bash
-# Verify HeliosDB is installed
-heliosdb --version
+# Verify HeliosDB Nano CLI is installed and run self-check
+heliosdb-nano --version
+heliosdb-sqlite-check
 
 # If not, add to PATH
 export PATH="/path/to/heliosdb:$PATH"

@@ -80,9 +80,9 @@ class HeliosDBTools:
         }
 
     @_make_sync
-    async def _query(self, sql: str, params: Optional[str] = None) -> str:
+    async def _query(self, sql: str, params: Any = None) -> str:
         """Execute SQL query."""
-        param_list = json.loads(params) if params else []
+        param_list = json.loads(params) if isinstance(params, str) else (list(params) if params else [])
         result = await self.client.query(sql, param_list)
         return json.dumps({
             "rows": result.rows,
@@ -91,9 +91,9 @@ class HeliosDBTools:
         }, indent=2)
 
     @_make_sync
-    async def _execute(self, sql: str, params: Optional[str] = None) -> str:
+    async def _execute(self, sql: str, params: Any = None) -> str:
         """Execute SQL statement."""
-        param_list = json.loads(params) if params else []
+        param_list = json.loads(params) if isinstance(params, str) else (list(params) if params else [])
         affected = await self.client.execute(sql, param_list)
         return json.dumps({"rows_affected": affected})
 
@@ -144,10 +144,7 @@ class HeliosDBTools:
     @_make_sync
     async def _list_tables(self) -> str:
         """List all tables in database."""
-        result = await self.client.query(
-            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
-        )
-        tables = [row.get("table_name") for row in result.rows]
+        tables = await self.client.list_tables()
         return json.dumps({"tables": tables})
 
     @_make_sync
@@ -200,10 +197,10 @@ class HeliosDBTools:
         self,
         sql: str,
         timestamp: str,
-        params: Optional[str] = None,
+        params: Any = None,
     ) -> str:
         """Query at a specific point in time."""
-        param_list = json.loads(params) if params else []
+        param_list = json.loads(params) if isinstance(params, str) else (list(params) if params else [])
         result = await self.client.query_at(sql, timestamp, param_list)
         return json.dumps({
             "rows": result.rows,
@@ -230,8 +227,9 @@ class HeliosDBTools:
                                 "description": "SQL query with optional $1, $2 parameter placeholders"
                             },
                             "params": {
-                                "type": "string",
-                                "description": "JSON array of parameter values, e.g., '[1, \"hello\"]'"
+                                "type": "array",
+                                "items": {},
+                                "description": "Parameter array matching $1, $2, ... placeholders, e.g., [1, \"hello\"]"
                             }
                         },
                         "required": ["sql"]
@@ -251,8 +249,9 @@ class HeliosDBTools:
                                 "description": "SQL statement"
                             },
                             "params": {
-                                "type": "string",
-                                "description": "JSON array of parameter values"
+                                "type": "array",
+                                "items": {},
+                                "description": "Array of parameter values matching $1, $2, ... placeholders"
                             }
                         },
                         "required": ["sql"]
@@ -448,8 +447,9 @@ class HeliosDBTools:
                                 "description": "ISO 8601 timestamp"
                             },
                             "params": {
-                                "type": "string",
-                                "description": "JSON array of parameters"
+                                "type": "array",
+                                "items": {},
+                                "description": "Array of parameters matching $1, $2, ... placeholders"
                             }
                         },
                         "required": ["sql", "timestamp"]
@@ -527,3 +527,184 @@ class HeliosDBToolkit:
     def get_tool_executor(self, tool_name: str) -> Optional[Callable[..., str]]:
         """Get tool executor."""
         return self._tools.get_tool_executor(tool_name)
+
+
+class HeliosDBProxyTools:
+    """AutoGen tool collection targeting HeliosDB-Proxy v3.3.2 (:9093/sql)."""
+
+    def __init__(
+        self,
+        proxy_url: str = "http://127.0.0.1:9093",
+        api_key: Optional[str] = None,
+        tenant_id: Optional[str] = None,
+    ):
+        self.client = HeliosDBClient(
+            api_key=api_key,
+            proxy_url=proxy_url,
+            tenant_id=tenant_id,
+        )
+        self._tools = {"heliosdb_proxy_sql": self._proxy_sql}
+
+    @_make_sync
+    async def _proxy_sql(
+        self,
+        sql: str,
+        params: Optional[list[Any]] = None,
+        tenant_id: Optional[str] = None,
+    ) -> str:
+        res = await self.client.proxy_sql(sql, params, tenant_id=tenant_id)
+        return json.dumps(res, indent=2)
+
+    def get_tool_definitions(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": "heliosdb_proxy_sql",
+                    "description": "Execute SQL through HeliosDB Proxy with shard/read-write routing and RYW token tracking.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "sql": {"type": "string", "description": "SQL statement"},
+                            "params": {"type": "array", "items": {}, "description": "Optional positional parameters"},
+                            "tenant_id": {"type": "string", "description": "Optional X-Helios-Tenant override"},
+                        },
+                        "required": ["sql"],
+                    },
+                },
+            }
+        ]
+
+    def get_tool_executor(self, tool_name: str) -> Optional[Callable[..., str]]:
+        return self._tools.get(tool_name)
+
+    def register_tools(self, agent: Any) -> None:
+        if hasattr(agent, "register_function"):
+            agent.register_function(function_map=dict(self._tools))
+
+
+class HeliosDBCodeKBTools:
+    """AutoGen tool collection wrapping CodeKB-MCP v0.3.0 ('helios' gateway)."""
+
+    def __init__(
+        self,
+        codekb_mcp_url: str = "http://127.0.0.1:8765/mcp",
+        api_key: Optional[str] = None,
+    ):
+        self.client = HeliosDBClient(api_key=api_key, codekb_mcp_url=codekb_mcp_url)
+        self._tools = {
+            "heliosdb_codekb_ask": self._ask,
+            "heliosdb_codekb_repo_summary": self._repo_summary,
+            "heliosdb_codekb_symbol_card": self._symbol_card,
+            "heliosdb_codekb_file_lookup": self._file_lookup,
+            "heliosdb_codekb_semantic_filter": self._semantic_filter,
+            "heliosdb_codekb_list_actions": self._list_actions,
+        }
+
+    @_make_sync
+    async def _ask(self, question: str) -> str:
+        return json.dumps(await self.client.codekb_call("ask", question=question), indent=2)
+
+    @_make_sync
+    async def _repo_summary(self, detail: str = "file_index", limit: int = 50) -> str:
+        return json.dumps(await self.client.codekb_call("repo_summary", detail=detail, limit=limit), indent=2)
+
+    @_make_sync
+    async def _symbol_card(self, qualified_name: str) -> str:
+        return json.dumps(await self.client.codekb_call("symbol_card", qualified_name=qualified_name), indent=2)
+
+    @_make_sync
+    async def _file_lookup(self, query: str) -> str:
+        return json.dumps(await self.client.codekb_call("file_lookup", query=query), indent=2)
+
+    @_make_sync
+    async def _semantic_filter(self, query: str, k: int = 5) -> str:
+        return json.dumps(await self.client.codekb_call("semantic_filter", query=query, k=k), indent=2)
+
+    @_make_sync
+    async def _list_actions(self) -> str:
+        return json.dumps(await self.client.codekb_call("list_actions"), indent=2)
+
+    def get_tool_definitions(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": "heliosdb_codekb_ask",
+                    "description": "Ask CodeKB-MCP a natural language question about the codebase.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"question": {"type": "string"}},
+                        "required": ["question"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "heliosdb_codekb_repo_summary",
+                    "description": "Return compact repository structure and PageRank file/symbol index.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "detail": {"type": "string", "enum": ["minimal", "file_index", "symbol_index"]},
+                            "limit": {"type": "integer"},
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "heliosdb_codekb_symbol_card",
+                    "description": "Fetch definition, callers, callees, and signature for a symbol.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"qualified_name": {"type": "string"}},
+                        "required": ["qualified_name"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "heliosdb_codekb_file_lookup",
+                    "description": "Look up repository files by path or substring.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"query": {"type": "string"}},
+                        "required": ["query"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "heliosdb_codekb_semantic_filter",
+                    "description": "Semantic vector search across indexed code symbols.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string"},
+                            "k": {"type": "integer"},
+                        },
+                        "required": ["query"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "heliosdb_codekb_list_actions",
+                    "description": "List available CodeKB-MCP helios gateway actions and schemas.",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+        ]
+
+    def get_tool_executor(self, tool_name: str) -> Optional[Callable[..., str]]:
+        return self._tools.get(tool_name)
+
+    def register_tools(self, agent: Any) -> None:
+        if hasattr(agent, "register_function"):
+            agent.register_function(function_map=dict(self._tools))

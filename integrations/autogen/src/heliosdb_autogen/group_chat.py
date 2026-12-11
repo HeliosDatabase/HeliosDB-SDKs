@@ -349,23 +349,37 @@ class ConversationCoordinator:
             f"[to {to_agent}] {message}",
         )
 
-        # Get response from target agent
         target = self.agents.get(to_agent)
-        if target and hasattr(target, "generate_reply"):
-            # Get context for the target agent
-            context = await self.memory.get_context(
-                session_id, message, recent_count=5, search_count=3
+        if target is None:
+            return None
+
+        context = await self.memory.get_context(
+            session_id, message, recent_count=5, search_count=3
+        )
+        prompt = f"{context}\n\n[from {from_agent}]: {message}" if context else message
+
+        response: Optional[str] = None
+        if hasattr(target, "generate_reply") and callable(target.generate_reply):
+            import inspect
+            messages = [{"role": "user", "content": prompt, "name": from_agent}]
+            maybe_reply = target.generate_reply(messages=messages, sender=self.agents.get(from_agent))
+            if inspect.isawaitable(maybe_reply):
+                maybe_reply = await maybe_reply
+            if isinstance(maybe_reply, dict):
+                response = str(maybe_reply.get("content", ""))
+            elif maybe_reply is not None:
+                response = str(maybe_reply)
+        else:
+            response = await self.client.chat_completions(
+                [
+                    {"role": "system", "content": f"You are AutoGen agent '{to_agent}'."},
+                    {"role": "user", "content": prompt},
+                ]
             )
 
-            # Generate reply (simplified - actual implementation depends on agent type)
-            response = f"Response from {to_agent}"  # Placeholder
-
-            # Store response
+        if response:
             await self.memory.store(session_id, to_agent, response)
-
-            return response
-
-        return None
+        return response
 
     async def get_session_history(
         self,

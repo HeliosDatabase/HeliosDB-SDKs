@@ -66,8 +66,8 @@ export class QueryResultsPanel {
 
         const headerCells = columns.map(c => `<th>${escapeHtml(String(c))}</th>`).join('');
         const bodyRows = rows.map(row => {
-            const cells = (Array.isArray(row) ? row : Object.values(row as Record<string, unknown>))
-                .map(val => `<td>${escapeHtml(formatValue(val))}</td>`)
+            const cells = (Array.isArray(row) ? row : columns.map(col => (row as Record<string, unknown>)[col]))
+                .map(val => `<td>${formatValueHtml(val)}</td>`)
                 .join('');
             return `<tr>${cells}</tr>`;
         }).join('');
@@ -216,12 +216,12 @@ function escapeHtml(text: string): string {
         .replace(/"/g, '&quot;');
 }
 
-function formatValue(val: unknown): string {
+function formatValueHtml(val: unknown): string {
     if (val === null || val === undefined) {
         return '<span class="null-value">NULL</span>';
     }
     if (typeof val === 'object') {
-        return JSON.stringify(val);
+        return escapeHtml(JSON.stringify(val));
     }
-    return String(val);
+    return escapeHtml(String(val));
 }

@@ -1,7 +1,7 @@
 {
   "name": "heliosdb-zapier",
-  "version": "2.8.0",
-  "description": "Zapier integration for HeliosDB - AI-native embedded database",
+  "version": "3.0.0",
+  "description": "Zapier integration for HeliosDB Nano v5, Proxy v3.3.2, and CodeKB-MCP v0.3.0",
   "main": "index.js",
   "scripts": {
     "test": "zapier test",

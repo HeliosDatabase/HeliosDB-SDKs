@@ -34,7 +34,7 @@ export class VectorStoresTreeProvider implements vscode.TreeDataProvider<VectorS
 }
 
 class VectorStoreItem extends vscode.TreeItem {
-    constructor(store: VectorStore) {
+    constructor(public readonly store: VectorStore) {
         super(store.name, vscode.TreeItemCollapsibleState.None);
         this.description = `${store.dimensions}d, ${store.metric}, ${store.count} vectors`;
         this.tooltip = `Vector Store: ${store.name}\nDimensions: ${store.dimensions}\nMetric: ${store.metric}\nVector count: ${store.count}`;

@@ -1,53 +1,55 @@
 /**
- * HeliosDB type definitions
+ * HeliosDB TypeScript SDK type definitions (Nano v5, BaaS, Proxy, CodeKB)
  */
 
-/**
- * Column information from query results
- */
+export interface NodeIdentity {
+  nodeId?: string;
+  clusterId?: string;
+  role?: string;
+  version?: string;
+  endpoint?: string;
+  [key: string]: unknown;
+}
+
 export interface Column {
   name: string;
   type: string;
+  nullable?: boolean;
+  primaryKey?: boolean;
 }
 
-/**
- * Result of a SQL query execution
- */
 export interface QueryResult<T = Record<string, unknown>> {
   columns: Column[];
+  columnTypes: string[];
   rows: unknown[][];
   rowCount: number;
   executionTimeMs: number;
-
-  /**
-   * Convert rows to array of objects
-   */
   toObjects(): T[];
 }
 
-/**
- * Table information
- */
-export interface TableInfo {
-  name: string;
-  rowCount: number;
-  sizeBytes: number;
-  createdAt: Date;
+export interface ExecuteResult {
+  statementType: string;
+  affectedRows: number;
+  executionTimeMs: number;
+  message?: string;
 }
 
-/**
- * Column definition for table schema
- */
+export interface TableInfo {
+  name: string;
+  columnCount: number;
+  rowCount?: number;
+  sizeBytes?: number;
+  createdAt?: Date;
+}
+
 export interface ColumnDefinition {
   name: string;
   type: string;
   nullable?: boolean;
+  primaryKey?: boolean;
   default?: string;
 }
 
-/**
- * Index information
- */
 export interface IndexInfo {
   name: string;
   columns: string[];
@@ -55,138 +57,171 @@ export interface IndexInfo {
   unique: boolean;
 }
 
-/**
- * Table schema
- */
 export interface TableSchema {
   name: string;
   columns: ColumnDefinition[];
   primaryKey: string[];
   indexes: IndexInfo[];
+  rowCount?: number;
 }
 
-/**
- * Branch information
- */
+export interface TableDataPage<T = Record<string, unknown>> {
+  columns: Column[];
+  rows: T[];
+  pagination: {
+    page: number;
+    limit: number;
+    total?: number;
+    hasMore: boolean;
+  };
+}
+
+export interface BranchStats {
+  modifiedKeys: number;
+  storageBytes: number;
+  commitCount: number;
+  lastModified?: number;
+}
+
 export interface Branch {
   name: string;
+  branchId?: string | number;
   parent: string | null;
+  parentId?: string | number | null;
   createdAt: Date;
   commitCount: number;
+  stats?: BranchStats;
 }
 
-/**
- * Merge conflict information
- */
 export interface MergeConflict {
-  table: string;
-  rowId: string;
-  sourceValue: Record<string, unknown>;
-  targetValue: Record<string, unknown>;
+  key: string;
+  baseValue?: unknown;
+  sourceValue?: unknown;
+  targetValue?: unknown;
+  sourceTimestamp?: number;
+  targetTimestamp?: number;
 }
 
-/**
- * Result of a branch merge
- */
 export interface MergeResult {
   success: boolean;
+  completed: boolean;
+  mergedKeys: number;
+  mergeTimestamp?: number;
   conflicts: MergeConflict[];
   changesApplied: number;
+  message?: string;
 }
 
-/**
- * Vector store information
- */
+export interface BranchDiff {
+  source?: string;
+  target?: string;
+  changes?: unknown[];
+  [key: string]: unknown;
+}
+
 export interface VectorStoreInfo {
   name: string;
+  dimensions: number;
   dimension: number;
   metric: 'cosine' | 'euclidean' | 'dot_product';
+  indexType: string;
   vectorCount: number;
   createdAt: Date;
 }
 
-/**
- * Vector entry for upsert
- */
 export interface VectorEntry {
   id: string;
-  vector: number[];
+  values?: number[];
+  vector?: number[];
   metadata?: Record<string, unknown>;
 }
 
-/**
- * Vector search options
- */
 export interface VectorSearchOptions {
   topK?: number;
+  minScore?: number;
   filter?: Record<string, unknown>;
   includeMetadata?: boolean;
   includeVectors?: boolean;
+  includeValues?: boolean;
+  namespace?: string;
 }
 
-/**
- * Vector search result
- */
 export interface VectorSearchResult {
   id: string;
   score: number;
+  values?: number[];
   vector?: number[];
   metadata: Record<string, unknown>;
 }
 
-/**
- * Memory message
- */
 export interface MemoryMessage {
   id: string;
   role: 'user' | 'assistant' | 'system' | 'tool';
   content: string;
   metadata: Record<string, unknown>;
   timestamp: Date;
+  tokens?: number;
 }
 
-/**
- * Memory search result
- */
 export interface MemorySearchResult {
   message: MemoryMessage;
   score: number;
+  index?: number;
 }
 
-/**
- * Document chunk
- */
+export interface SessionInfo {
+  sessionId: string;
+  agentId?: string;
+  messageCount: number;
+  summary?: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface ContextWindow {
+  messages: MemoryMessage[];
+  tokenCount: number;
+  truncated: boolean;
+  summaryIncluded: boolean;
+}
+
 export interface DocumentChunk {
   id: string;
+  documentId?: string;
   content: string;
   index: number;
+  metadata?: Record<string, unknown>;
 }
 
-/**
- * Document
- */
 export interface Document {
   id: string;
+  title?: string;
   content: string;
+  contentType?: string;
+  collection?: string;
+  chunkCount?: number;
   metadata: Record<string, unknown>;
   chunks: DocumentChunk[];
   createdAt: Date;
 }
 
-/**
- * Document search result
- */
 export interface DocumentSearchResult {
   documentId: string;
   chunkId: string;
+  title?: string;
   content: string;
   score: number;
+  chunks?: DocumentChunk[];
+  highlights?: string[];
   metadata: Record<string, unknown>;
 }
 
-/**
- * Chat session
- */
+export interface ChatMessage {
+  id?: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  timestamp?: Date;
+}
+
 export interface ChatSession {
   id: string;
   name?: string;
@@ -195,46 +230,56 @@ export interface ChatSession {
   metadata: Record<string, unknown>;
 }
 
-/**
- * Chat message
- */
-export interface ChatMessage {
-  id: string;
-  role: 'user' | 'assistant' | 'system';
-  content: string;
-  timestamp: Date;
-}
-
-/**
- * Chat summary
- */
 export interface ChatSummary {
   summary: string;
   keyTopics: string[];
   messageCount: number;
 }
 
-/**
- * Health status
- */
 export interface HealthStatus {
-  status: 'healthy' | 'degraded' | 'unhealthy';
+  status: 'healthy' | 'degraded' | 'unhealthy' | string;
   version: string;
   uptimeSeconds: number;
+  identity?: NodeIdentity;
 }
 
-/**
- * Inferred schema
- */
+export interface ReadyStatus {
+  ready: boolean;
+  identity?: NodeIdentity;
+}
+
+export interface VersionInfo {
+  name: string;
+  version: string;
+  apiVersion: string;
+}
+
 export interface InferredSchema {
+  tableName: string;
+  columns: ColumnDefinition[];
   inferredSchema: Record<string, string>;
+  ddl: string;
   createSql: string;
   confidence: number;
+  warnings: string[];
 }
 
-/**
- * Change record for time-travel
- */
+export interface SchemaDiff {
+  compatible: boolean;
+  changes: unknown[];
+  migrationSql?: string;
+  warnings: string[];
+}
+
+export interface ActiveQuery {
+  queryId: string;
+  sql?: string;
+  sessionId?: string;
+  branch?: string;
+  elapsedMs?: number;
+  status?: string;
+}
+
 export interface ChangeRecord {
   timestamp: Date;
   operation: 'insert' | 'update' | 'delete';
@@ -243,35 +288,27 @@ export interface ChangeRecord {
   newValues?: Record<string, unknown>;
 }
 
-/**
- * Query options
- */
 export interface QueryOptions {
   branch?: string;
+  asOf?: string;
   timeoutMs?: number;
   mode?: 'normal' | 'safe' | 'explain';
 }
 
-/**
- * Insert options
- */
 export interface InsertOptions {
   branch?: string;
   autoCreate?: boolean;
   onConflict?: 'error' | 'ignore' | 'update';
+  returnIds?: boolean;
 }
 
-/**
- * Create branch options
- */
 export interface CreateBranchOptions {
   fromBranch?: string;
+  snapshotId?: string;
   atTimestamp?: string;
+  options?: Record<string, unknown>;
 }
 
-/**
- * Time travel query options
- */
 export interface TimeTravelOptions {
   branch?: string;
 }

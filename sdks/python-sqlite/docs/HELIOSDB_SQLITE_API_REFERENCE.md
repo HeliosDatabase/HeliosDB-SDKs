@@ -11,14 +11,14 @@ heliosdb_sqlite.version
 ```
 Version string of the heliosdb_sqlite module.
 - Type: `str`
-- Example: `"3.0.1"`
+- Example: `"3.2.0"`
 
 ```python
 heliosdb_sqlite.version_info
 ```
 Version tuple of the heliosdb_sqlite module.
 - Type: `tuple[int, int, int]`
-- Example: `(3, 0, 1)`
+- Example: `(3, 2, 0)`
 
 ```python
 heliosdb_sqlite.sqlite_version
@@ -1092,6 +1092,14 @@ column's declared type (`DATE`, `TIMESTAMP`, `INTEGER`, ...);
 `PARSE_COLNAMES` applies the converter named in a `"alias [type]"` column
 alias. Only the REPL fallback (embedded mode without
 `heliosdb-nano-embedded`) returns every value as `str`.
+
+## Nano v5 & Proxy Extensions (v3.2.0)
+
+- `conn.iterdump()`: Yields SQL statements reconstructing user tables (`CREATE TABLE`, `INSERT INTO`, transaction wrappers).
+- `conn.switch_branch(branch_name)`: Switches the session branch using `USE BRANCH <branch_name>`.
+- `conn.pipe_query(pipe_sql, parameters=())`: Executes HeliosDB Nano v5 pipe-syntax queries and returns rows.
+- `conn.set_tenant(tenant_id)`: Stores multi-tenant routing metadata for HeliosDB Proxy sessions.
+- `conn.get_resume_token()` / `conn.set_resume_token(token)`: Gets or sets the causal Read-Your-Writes token (`X-Helios-Resume-Token`).
 
 ## Complete Usage Example
 

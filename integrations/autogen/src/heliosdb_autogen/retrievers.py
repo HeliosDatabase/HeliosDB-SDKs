@@ -11,6 +11,10 @@ import json
 from .client import HeliosDBClient
 
 
+def _quote_ident(name: str) -> str:
+    return '"' + str(name).replace('"', '""') + '"'
+
+
 @dataclass
 class Document:
     """A retrieved document."""
@@ -250,7 +254,11 @@ class HybridRetriever:
 
         # SQL search if table and filter provided
         if self.table_name and sql_filter:
-            sql = f"SELECT * FROM {self.table_name} WHERE {sql_filter} LIMIT {top_k}"
+            if ";" in sql_filter:
+                raise ValueError("Semicolons are not allowed in sql_filter")
+            safe_table = _quote_ident(self.table_name)
+            safe_limit = max(1, int(top_k))
+            sql = f"SELECT * FROM {safe_table} WHERE {sql_filter} LIMIT {safe_limit}"
             sql_result = await self.client.query(sql)
             results["sql_results"] = sql_result.rows
 
@@ -296,8 +304,10 @@ class HybridRetriever:
             # Try to get structured data
             if r.metadata and join_column in r.metadata:
                 join_value = r.metadata[join_column]
+                safe_table = _quote_ident(self.table_name)
+                safe_col = _quote_ident(join_column)
                 sql_result = await self.client.query(
-                    f"SELECT * FROM {self.table_name} WHERE {join_column} = $1",
+                    f"SELECT * FROM {safe_table} WHERE {safe_col} = $1",
                     [join_value]
                 )
                 if sql_result.rows:
@@ -337,10 +347,12 @@ class HybridRetriever:
         # SQL results if configured
         if include_structured and self.table_name:
             # Simple full-text search approximation
+            safe_table = _quote_ident(self.table_name)
+            safe_limit = max(1, int(top_k))
             sql = f"""
-                SELECT * FROM {self.table_name}
+                SELECT * FROM {safe_table}
                 WHERE LOWER(content) LIKE LOWER($1)
-                LIMIT {top_k}
+                LIMIT {safe_limit}
             """
             try:
                 sql_result = await self.client.query(sql, [f"%{query}%"])

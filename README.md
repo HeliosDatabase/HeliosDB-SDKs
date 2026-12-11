@@ -1,60 +1,55 @@
-# HeliosDB SDKs & Integrations
+# HeliosDB SDKs, CLI, Homebrew & Integrations
 
-Official client SDKs and third-party integrations for [HeliosDB](https://heliosdb.com) — shared across all editions (Nano, Lite, Full).
+Official client SDKs, WASM plugin SDKs, CLI/Homebrew installers, and third-party integrations for the HeliosDB ecosystem:
 
-All SDKs and integrations connect via the **HeliosDB REST API** (`/v1/...`), which is identical across editions.
+- **HeliosDB Nano (`v5.0.1`)** — Embedded / single-node PostgreSQL-compatible database with SQL (`POST /v1/branches/:name/query` & `/execute`), Hrana (`/v2/pipeline`), `/v1/:branch/tables`, branching/diff/merge, HNSW vector stores (`/v1/vectors/*`), documents, agent memory, chat/RAG, PostgREST (`/rest/v1/*`), Auth (`/auth/v1/*`), and Realtime WebSockets.
+- **HeliosDB Proxy (`v3.3.2`)** — PostgreSQL-wire & HTTP SQL router with read-your-writes session tokens (`X-Helios-Resume-Token`), multi-tenant routing (`X-Tenant-Id` / configurable `tenant_header`), consistent `hdb_slot_v1` sharding (`16,384` slots), Admin/Vitals APIs, and Extism/WASM plugins.
+- **HeliosDB CodeKB-MCP (`v0.3.0`)** — Local codebase knowledge base exposing Streamable HTTP MCP JSON-RPC 2.0 (`helios` gateway tool & `helios.answer_card.v1` cards).
+
+> Edition support note: HTTP REST endpoints (`/v1/...`, `/v2/pipeline`, `/rest/v1/*`) target **HeliosDB Nano** (`>=5.0.1`). **HeliosDB Full** does not support `/v1/...` or execute Go WASM stored procedures yet.
 
 ## SDKs
 
-| Language | Path | Features |
-|----------|------|----------|
-| **Go** | [`sdks/go/`](sdks/go/) | REST client for Nano and Lite (branches, vector search, agent memory, time-travel); not Full — `go get github.com/HeliosDatabase/HeliosDB-SDKs/sdks/go@latest` |
-| **Go (WASM procedures)** | [`sdks/go/wasm/`](sdks/go/wasm/) | Write HeliosDB Full WASM procedures in Go, compile with TinyGo (the Full server does not run WASM procedures yet) — `go get github.com/HeliosDatabase/HeliosDB-SDKs/sdks/go/wasm@latest` |
-| **Python** | [`sdks/python/`](sdks/python/) | Full-featured: vectors, agents, branches, LangChain + LlamaIndex integrations |
-| **Python (SQLite compat)** | [`sdks/python-sqlite/`](sdks/python-sqlite/) | DB-API 2.0 drop-in replacement for `sqlite3` module |
-| **Rust** | [`sdks/rust/`](sdks/rust/) | HTTP client for remote HeliosDB servers (for embedded use, use `heliosdb-nano` crate directly) |
-| **TypeScript** | [`sdks/typescript/`](sdks/typescript/) | Type-safe client with fluent query builder |
+| Language / Component | Path | Version | Features |
+|----------------------|------|---------|----------|
+| **Go** | [`sdks/go/`](sdks/go/) | `v0.2.0` | Nano v5 client, Hrana `/v2/pipeline`, PostgREST & Auth, `HDBSlotV1` hashing, `ProxySQLClient`/`ProxyAdminClient`/`BuildProxyDSN`/`HintBuilder`, `CodeKBClient`/`MCPClient` — not Full (`go get github.com/HeliosDatabase/HeliosDB-SDKs/sdks/go@latest`) |
+| **Go (Proxy WASM plugins)** | [`sdks/go/proxy-plugin-wasm/`](sdks/go/proxy-plugin-wasm/) | `v0.1.0` | TinyGo ABI (`pre_query`, `route`, `post_query`, `authenticate`, KV/SHA-256 host helpers) + native Go unit-test harness |
+| **Go (WASM procedures)** | [`sdks/go/wasm/`](sdks/go/wasm/) | — | Write stored procedure stubs targeting HeliosDB Full (note: Full server does not execute WASM stored procedures yet) |
+| **Python** | [`sdks/python/`](sdks/python/) | `4.0.0` | Sync & async `HeliosDB`, Hrana `PipelineTx`, PostgREST & Auth, `hdb_slot_v1` sharding, `ProxySQLClient`, `CodeKBClient`, LangChain & LlamaIndex retrievers |
+| **Python (SQLite compat)** | [`sdks/python-sqlite/`](sdks/python-sqlite/) | `3.2.0` | DB-API 2.0 `sqlite3` replacement with `iterdump()`, `switch_branch()`, `read_only`, `pipe_query()`, and Nano v5 target |
+| **Rust** | [`sdks/rust/`](sdks/rust/) | `4.0.0` | `heliosdb-client` crate for Nano v5, Hrana v2, PostgREST & Auth, `hdb_slot_v1` sharding, Proxy SQL/Admin, and CodeKB-MCP |
+| **Rust (Proxy WASM plugins)** | [`sdks/rust/proxy-plugin-sdk/`](sdks/rust/proxy-plugin-sdk/) | `0.1.0` | `heliosdb-proxy-plugin-sdk` (`no_std` + `alloc` exports & host helpers + native test dispatchers) |
+| **TypeScript** | [`sdks/typescript/`](sdks/typescript/) | `4.0.0` | `@heliosdb/client` for Nano v5, Hrana v2, PostgREST & Auth, Realtime heartbeat, `hdbSlotV1`, Proxy, and CodeKB-MCP |
+
+## CLI & Homebrew
+
+| Component | Path | Version | Description |
+|-----------|------|---------|-------------|
+| **Node CLI** | [`cli/`](cli/) | `4.0.0` | `@heliosdb/cli` downloading & running Nano (`5.0.1`), Proxy (`3.3.2`), and CodeKB-MCP (`0.3.0`) + `codekb setup` |
+| **Homebrew Formulas** | [`homebrew/`](homebrew/) | — | `heliosdb-nano.rb` (`5.0.1`), `heliosdb-proxy.rb` (`3.3.2`), and `heliosdb-codekb-mcp.rb` (`0.3.0`) |
 
 ## Integrations
 
-| Platform | Path | Description |
-|----------|------|-------------|
-| **VS Code** | [`integrations/vscode/`](integrations/vscode/) | SQL editor, branch explorer, vector search panel, NL queries |
-| **Zapier** | [`integrations/zapier/`](integrations/zapier/) | Triggers and actions for workflow automation |
-| **n8n** | [`integrations/n8n/`](integrations/n8n/) | Community node with query, vector, branch, and agent operations |
-| **Retool** | [`integrations/retool/`](integrations/retool/) | REST API datasource configuration |
-| **Make** | [`integrations/make/`](integrations/make/) | Module definition for Make.com (Integromat) |
-| **AutoGen** | [`integrations/autogen/`](integrations/autogen/) | Microsoft AutoGen agent integration |
+| Platform | Path | Version | Description |
+|----------|------|---------|-------------|
+| **VS Code** | [`integrations/vscode/`](integrations/vscode/) | `3.0.0` | Nano v5 SQL/branches/vectors + Proxy route/vitals/shards + CodeKB-MCP commands & `.hsql` grammar |
+| **n8n** | [`integrations/n8n/`](integrations/n8n/) | `3.1.0` | Community node for Nano v5 SQL/vectors/memory/branches + Proxy `/sql` + CodeKB-MCP |
+| **AutoGen** | [`integrations/autogen/`](integrations/autogen/) | `3.1.0` | Async client, fixed `SemanticMemory.forget()`, `ConversationCoordinator`, array param schemas, `HeliosDBProxyTools`, `HeliosDBCodeKBTools` |
+| **Zapier** | [`integrations/zapier/`](integrations/zapier/) | `3.0.0` | Auth `beforeRequest` middleware, Nano v5 triggers/actions, Proxy `/sql`, CodeKB-MCP |
+| **Make** | [`integrations/make/`](integrations/make/) | `3.0.0` | Nano v5 modules (`/v1/:branch/tables`, `/execute`, `as_of` table read) + Proxy + CodeKB-MCP |
+| **Retool** | [`integrations/retool/`](integrations/retool/) | `3.0.0` | Nano v5 query templates + `/v1/chat/completions` NL-to-SQL + Proxy `/sql` + CodeKB-MCP |
 
 ## Installing
 
-The Go modules are fetched directly from this repository with `go get` (tags
-`sdks/go/vX.Y.Z` and `sdks/go/wasm/vX.Y.Z`). The Python, TypeScript and Rust SDKs and the integrations
-are not yet published to PyPI, npm or crates.io; install them from source, for
-example:
+Go modules are fetched with `go get` (`sdks/go/v0.2.0`, `sdks/go/proxy-plugin-wasm/v0.1.0`, `sdks/go/wasm/v0.2.0`). Python, TypeScript, and Rust packages can be installed directly from this repository, for example:
 
 ```bash
 pip install "git+https://github.com/HeliosDatabase/HeliosDB-SDKs.git#subdirectory=sdks/python"
 ```
 
-See each SDK's README for details.
-
-## HeliosDB Editions
-
-| Edition | Where to find it | Description |
-|---------|------------------|-------------|
-| **Nano** | [HeliosDatabase/HeliosDB-Nano](https://github.com/HeliosDatabase/HeliosDB-Nano) (Apache-2.0) | Embedded / single-node, PostgreSQL-compatible |
-| **Lite** | [Documentation](https://heliosdb.com/docs/lite/) | Self-hosted PostgreSQL-compatible edition |
-| **Full** | [Documentation](https://heliosdb.com/docs/full/) | Distributed enterprise edition |
-
-Related: [HeliosDB-Proxy](https://github.com/HeliosDatabase/HeliosDB-Proxy) (PostgreSQL-wire proxy, Apache-2.0).
-
-## Support
+## Support & License
 
 - Issues: <https://github.com/HeliosDatabase/HeliosDB-SDKs/issues>
 - Discord: <https://discord.gg/yTykuUrFXc>
 - Email: support@heliosdb.com
-
-## License
-
-Apache-2.0 — see [LICENSE](LICENSE).
+- License: Apache-2.0 — see [LICENSE](LICENSE).

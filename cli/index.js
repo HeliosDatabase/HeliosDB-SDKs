@@ -1,68 +1,274 @@
 #!/usr/bin/env node
 
-const { execSync, spawn } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
-const path = require('path');
 const os = require('os');
-const https = require('https');
+const path = require('path');
 
-const VERSION = '3.10.0';
-// HeliosDB Nano release the wrapper downloads (assets are named
-// heliosdb-nano-v<version>-<target>.tar.gz on the GitHub release).
-const NANO_VERSION = '4.41.0';
-const BINARY_NAME = 'heliosdb-nano';
-const GITHUB_REPO = 'HeliosDatabase/HeliosDB-Nano';
-const INSTALL_DIR = path.join(os.homedir(), '.heliosdb', 'bin');
+const VERSION = '4.0.0';
+const NANO_VERSION = '5.0.1';
+const PROXY_VERSION = '3.3.2';
+const CODEKB_VERSION = '0.3.0';
 
-// Platform detection
-function getPlatformTarget() {
-  const platform = process.platform;
-  const arch = process.arch;
-  if (platform === 'darwin' && arch === 'arm64') return 'aarch64-apple-darwin';
-  if (platform === 'linux' && arch === 'x64') return 'x86_64-unknown-linux-gnu';
-  if (platform === 'linux' && arch === 'arm64') return 'aarch64-unknown-linux-gnu';
-  console.error(`Unsupported platform: ${platform}-${arch}`);
-  process.exit(1);
+const INSTALL_DIR = process.env.HELIOSDB_CLI_INSTALL_DIR || path.join(os.homedir(), '.heliosdb', 'bin');
+
+const COMPONENTS = {
+  nano: {
+    binaryName: 'heliosdb-nano',
+    version: NANO_VERSION,
+    repo: 'HeliosDatabase/HeliosDB-Nano',
+    targets: {
+      'darwin-arm64': {
+        asset: `heliosdb-nano-v${NANO_VERSION}-aarch64-apple-darwin.tar.gz`,
+        archive: 'tar.gz',
+        sha256: 'b29cdf407a749fc999798e36bd101238d996c5b642209388c47a1a0a9849ca6c',
+      },
+      'linux-x64': {
+        asset: `heliosdb-nano-v${NANO_VERSION}-x86_64-unknown-linux-gnu.tar.gz`,
+        archive: 'tar.gz',
+        sha256: '79da44f5cc782eeee9249201f99c10813a917966505cc1a331052a5d257c1a9e',
+      },
+      'linux-arm64': {
+        asset: `heliosdb-nano-v${NANO_VERSION}-aarch64-unknown-linux-gnu.tar.gz`,
+        archive: 'tar.gz',
+        sha256: '91abd1dc4fde97a506174ed89a647ec4fa79a412db4b701fcedfb267a6e7f632',
+      },
+      'win32-x64': {
+        asset: `heliosdb-nano-v${NANO_VERSION}-x86_64-pc-windows-msvc.zip`,
+        archive: 'zip',
+        sha256: 'cf9dbc3c22f3ce1f67190d53a5c6d544613f147340211812e5f36d21e2aff46d',
+      },
+    },
+  },
+  proxy: {
+    binaryName: 'heliosdb-proxy',
+    version: PROXY_VERSION,
+    repo: 'HeliosDatabase/HeliosDB-Proxy',
+    targets: {
+      'darwin-arm64': {
+        asset: 'heliosdb-proxy-macos-aarch64.tar.gz',
+        extractedName: 'heliosdb-proxy-macos-aarch64',
+        archive: 'tar.gz',
+        sha256: 'c39eb538a143437e2347e901a849b5dfa43cc4267f0ff4d7f6d678b59a14e565',
+      },
+      'darwin-x64': {
+        asset: 'heliosdb-proxy-macos-x86_64.tar.gz',
+        extractedName: 'heliosdb-proxy-macos-x86_64',
+        archive: 'tar.gz',
+        sha256: 'd6dfecc4cfac62b20f87d1551d4c1927f0bccf07bd4dfc32a41c67a3397c8199',
+      },
+      'linux-x64': {
+        asset: 'heliosdb-proxy-linux-x86_64.tar.gz',
+        extractedName: 'heliosdb-proxy-linux-x86_64',
+        archive: 'tar.gz',
+        sha256: 'a6f8b67092539281bdda6018a4899cc128c7adc11a45d1a896f57a20f8e5b5da',
+      },
+      'linux-arm64': {
+        asset: 'heliosdb-proxy-linux-aarch64.tar.gz',
+        extractedName: 'heliosdb-proxy-linux-aarch64',
+        archive: 'tar.gz',
+        sha256: '811a0c36f35d185f5ab8d9528913004b406c215583e629e01bb998b3cf31dd08',
+      },
+    },
+  },
+  codekb: {
+    binaryName: 'heliosdb-codekb-mcp',
+    version: CODEKB_VERSION,
+    repo: 'HeliosDatabase/HeliosDB-CodeKB-MCP',
+    targets: {
+      'darwin-arm64': {
+        asset: 'heliosdb-codekb-mcp-macos-aarch64',
+        archive: 'raw',
+        sha256: '07c5bf876274b35da953f0286ec2241ec5f51818fb9ad0d486d138c87fd4dd6f',
+      },
+      'darwin-x64': {
+        asset: 'heliosdb-codekb-mcp-macos-x86_64',
+        archive: 'raw',
+        sha256: '402a25d34b59eed86881c26d276d1799848842c3d2e0c8b27de2ef0efd8e1cac',
+      },
+      'linux-x64': {
+        asset: 'heliosdb-codekb-mcp-linux-x86_64',
+        archive: 'raw',
+        sha256: 'c0f79144de16cab8d2584650377d586d37bf7da075a836024cd88ae5a550bd61',
+      },
+      'linux-arm64': {
+        asset: 'heliosdb-codekb-mcp-linux-aarch64',
+        archive: 'raw',
+        sha256: '16892a86c00e2167352b044b2761d788002d66525eab1d885bf2418491b2601d',
+      },
+    },
+  },
+};
+
+function getPlatformKey(platform = process.platform, arch = process.arch) {
+  return `${platform}-${arch}`;
 }
 
-function getBinaryPath() {
-  const ext = process.platform === 'win32' ? '.exe' : '';
-  return path.join(INSTALL_DIR, `${BINARY_NAME}${ext}`);
+function getBinarySpec(component, platform = process.platform, arch = process.arch) {
+  const cfg = COMPONENTS[component];
+  if (!cfg) {
+    throw new Error(`Unknown component: ${component}`);
+  }
+  const key = getPlatformKey(platform, arch);
+  const target = cfg.targets[key];
+  if (!target) {
+    throw new Error(`Unsupported platform for ${component}: ${key}`);
+  }
+  const url = `https://github.com/${cfg.repo}/releases/download/v${cfg.version}/${target.asset}`;
+  return { ...cfg, ...target, url, platformKey: key };
 }
 
-function isBinaryInstalled() {
-  return fs.existsSync(getBinaryPath());
+function getBinaryPath(component = 'nano', installDir = INSTALL_DIR, platform = process.platform) {
+  const cfg = COMPONENTS[component];
+  const ext = platform === 'win32' ? '.exe' : '';
+  return path.join(installDir, `${cfg.binaryName}${ext}`);
 }
 
-async function downloadBinary() {
-  const target = getPlatformTarget();
-  const url = `https://github.com/${GITHUB_REPO}/releases/download/v${NANO_VERSION}/${BINARY_NAME}-v${NANO_VERSION}-${target}.tar.gz`;
+function getVersionMarkerPath(component = 'nano', installDir = INSTALL_DIR) {
+  const cfg = COMPONENTS[component];
+  return path.join(installDir, `${cfg.binaryName}.version`);
+}
 
-  console.log(`Downloading HeliosDB Nano for ${target}...`);
-  console.log(`From: ${url}`);
+function isBinaryUpToDate(component = 'nano', installDir = INSTALL_DIR) {
+  const binPath = getBinaryPath(component, installDir);
+  if (!fs.existsSync(binPath)) {
+    return false;
+  }
+  const markerPath = getVersionMarkerPath(component, installDir);
+  if (!fs.existsSync(markerPath)) {
+    return false;
+  }
+  return fs.readFileSync(markerPath, 'utf8').trim() === COMPONENTS[component].version;
+}
 
-  fs.mkdirSync(INSTALL_DIR, { recursive: true });
+function sha256File(filePath) {
+  const hash = crypto.createHash('sha256');
+  const buf = fs.readFileSync(filePath);
+  hash.update(buf);
+  return hash.digest('hex');
+}
+
+function downloadAndVerify(component, installDir = INSTALL_DIR) {
+  const spec = getBinarySpec(component);
+  fs.mkdirSync(installDir, { recursive: true });
+  const stageDir = fs.mkdtempSync(path.join(installDir, `.stage-${component}-`));
+  const downloadPath = path.join(stageDir, spec.asset);
+  const destPath = getBinaryPath(component, installDir);
+
+  console.log(`Downloading ${spec.binaryName} v${spec.version} for ${spec.platformKey}...`);
+  console.log(`From: ${spec.url}`);
 
   try {
-    execSync(`curl -fsSL "${url}" | tar xz -C "${INSTALL_DIR}"`, { stdio: 'inherit' });
-    fs.chmodSync(getBinaryPath(), 0o755);
-    console.log(`Installed to ${getBinaryPath()}`);
-  } catch (e) {
-    console.error('Download failed. You can install manually:');
-    console.error(`  cargo install heliosdb-nano`);
-    console.error(`  # or download from https://github.com/${GITHUB_REPO}/releases`);
+    execFileSync('curl', ['-fsSL', '-o', downloadPath, spec.url], { stdio: 'inherit' });
+    const actualSha = sha256File(downloadPath);
+    if (actualSha !== spec.sha256) {
+      throw new Error(`SHA256 mismatch for ${spec.asset}: expected ${spec.sha256}, got ${actualSha}`);
+    }
+
+    if (spec.archive === 'tar.gz') {
+      execFileSync('tar', ['-xzf', downloadPath, '-C', stageDir], { stdio: 'inherit' });
+      const extracted = path.join(stageDir, spec.extractedName || path.basename(destPath));
+      fs.renameSync(extracted, destPath);
+    } else if (spec.archive === 'zip') {
+      try {
+        execFileSync('tar', ['-xf', downloadPath, '-C', stageDir], { stdio: 'inherit' });
+      } catch {
+        execFileSync(
+          'powershell',
+          ['-NoProfile', '-Command', `Expand-Archive -Path '${downloadPath}' -DestinationPath '${stageDir}' -Force`],
+          { stdio: 'inherit' }
+        );
+      }
+      const extracted = path.join(stageDir, path.basename(destPath));
+      fs.renameSync(extracted, destPath);
+    } else if (spec.archive === 'raw') {
+      fs.renameSync(downloadPath, destPath);
+    }
+
+    if (process.platform !== 'win32') {
+      fs.chmodSync(destPath, 0o755);
+    }
+    fs.writeFileSync(getVersionMarkerPath(component, installDir), `${spec.version}\n`);
+    console.log(`Installed ${spec.binaryName} v${spec.version} to ${destPath}`);
+  } catch (err) {
+    console.error(`Failed to install ${spec.binaryName} v${spec.version}: ${err.message}`);
+    console.error(`Manual install: https://github.com/${spec.repo}/releases/tag/v${spec.version}`);
     process.exit(1);
+  } finally {
+    fs.rmSync(stageDir, { recursive: true, force: true });
   }
 }
 
-function ensureBinary() {
-  if (!isBinaryInstalled()) {
-    console.log('HeliosDB Nano binary not found. Installing...');
-    downloadBinary();
+function ensureBinary(component = 'nano', installDir = INSTALL_DIR) {
+  if (!isBinaryUpToDate(component, installDir)) {
+    downloadAndVerify(component, installDir);
   }
+  return getBinaryPath(component, installDir);
 }
 
-// Commands
+function loadProjectConfig(cwd = process.cwd()) {
+  const cfgPath = path.join(cwd, 'heliosdb.config.json');
+  if (!fs.existsSync(cfgPath)) {
+    return {};
+  }
+  return JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+}
+
+function buildNanoStartArgs(config = {}, extraArgs = []) {
+  return [
+    'start',
+    '--data-dir', config.data_dir || './heliosdb-data',
+    '--port', String(config.port || 5432),
+    '--listen', '127.0.0.1',
+    '--http-listen', '127.0.0.1',
+    '--http-port', String(config.http_port || 8080),
+    '--mysql',
+    '--mysql-listen', `127.0.0.1:${config.mysql_port || 3306}`,
+    ...extraArgs,
+  ];
+}
+
+function buildNanoChildEnv(config = {}, baseEnv = process.env) {
+  const env = { ...baseEnv };
+  if (config.auth && config.auth.jwt_secret && !env.HELIOSDB_JWT_SECRET) {
+    env.HELIOSDB_JWT_SECRET = config.auth.jwt_secret;
+  }
+  return env;
+}
+
+function setupMcpConfigs(cwd = process.cwd(), url = 'http://127.0.0.1:8765/mcp') {
+  const mcpJsonPath = path.join(cwd, '.mcp.json');
+  const existingMcp = fs.existsSync(mcpJsonPath)
+    ? JSON.parse(fs.readFileSync(mcpJsonPath, 'utf8'))
+    : {};
+  existingMcp.mcpServers = existingMcp.mcpServers || {};
+  existingMcp.mcpServers['helios-codekb'] = { type: 'http', url };
+  fs.writeFileSync(mcpJsonPath, `${JSON.stringify(existingMcp, null, 2)}\n`);
+
+  const vscodeDir = path.join(cwd, '.vscode');
+  fs.mkdirSync(vscodeDir, { recursive: true });
+  const vscodeMcpPath = path.join(vscodeDir, 'mcp.json');
+  const existingVscode = fs.existsSync(vscodeMcpPath)
+    ? JSON.parse(fs.readFileSync(vscodeMcpPath, 'utf8'))
+    : {};
+  existingVscode.servers = existingVscode.servers || {};
+  existingVscode.servers['helios-codekb'] = { type: 'http', url };
+  fs.writeFileSync(vscodeMcpPath, `${JSON.stringify(existingVscode, null, 2)}\n`);
+
+  return { mcpJsonPath, vscodeMcpPath };
+}
+
+function spawnPassthrough(binPath, args, env = process.env) {
+  const child = spawn(binPath, args, { stdio: 'inherit', env });
+  child.on('exit', (code) => process.exit(code || 0));
+}
+
+function runNanoSubcommand(subcommand, extraArgs = []) {
+  const binPath = ensureBinary('nano');
+  spawnPassthrough(binPath, [subcommand, ...extraArgs]);
+}
+
 const commands = {
   init() {
     console.log('Initializing HeliosDB project...');
@@ -73,7 +279,7 @@ const commands = {
         http_port: 8080,
         mysql_port: 3306,
         data_dir: './heliosdb-data',
-        auth: { jwt_secret: require('crypto').randomBytes(32).toString('hex') }
+        auth: { jwt_secret: crypto.randomBytes(32).toString('hex') },
       }, null, 2));
     }
     if (!fs.existsSync('.gitignore')) {
@@ -90,39 +296,106 @@ const commands = {
     console.log('\nRun: npx heliosdb start');
   },
 
-  start() {
-    ensureBinary();
-    const config = fs.existsSync('heliosdb.config.json')
-      ? JSON.parse(fs.readFileSync('heliosdb.config.json', 'utf8'))
-      : {};
-
-    const args = [
-      'start',
-      '--data-dir', config.data_dir || './heliosdb-data',
-      '--port', String(config.port || 5432),
-      '--listen', '127.0.0.1',
-      '--mysql',
-      '--mysql-listen', `127.0.0.1:${config.mysql_port || 3306}`,
-    ];
+  start(extraArgs = []) {
+    const binPath = ensureBinary('nano');
+    const config = loadProjectConfig();
+    const args = buildNanoStartArgs(config, extraArgs);
+    const env = buildNanoChildEnv(config);
 
     console.log(`Starting HeliosDB Nano v${NANO_VERSION}...`);
-    const child = spawn(getBinaryPath(), args, { stdio: 'inherit' });
-    child.on('exit', (code) => process.exit(code || 0));
+    spawnPassthrough(binPath, args, env);
   },
 
   studio() {
-    const port = 8080;
-    console.log(`Opening HeliosDB Studio at http://localhost:${port}/docs`);
+    const config = loadProjectConfig();
+    const port = config.http_port || 8080;
+    const url = `http://localhost:${port}/docs`;
+    console.log(`Opening HeliosDB Studio at ${url}`);
     const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
-    try { execSync(`${opener} http://localhost:${port}/docs`); } catch {}
+    try {
+      execFileSync(opener, [url], { stdio: 'ignore' });
+    } catch {
+      console.log(`Open in your browser: ${url}`);
+    }
+  },
+
+  proxy(args = []) {
+    const sub = args[0] || 'help';
+    if (sub === 'help' || sub === '--help' || sub === '-h') {
+      console.log(`
+HeliosDB Proxy CLI v${PROXY_VERSION}
+
+Usage: npx heliosdb proxy <command> [args...]
+
+Commands:
+  start [flags...]    Start heliosdb-proxy daemon
+  check [flags...]    Validate proxy.toml configuration offline
+  top [flags...]      Open live terminal dashboard
+  shard <subcommand>  Manage 16,384-slot sharding
+  cluster <cmd>       Manage multi-proxy fleet
+  version             Show proxy binary version
+`);
+      return;
+    }
+    const binPath = ensureBinary('proxy');
+    if (sub === 'start') {
+      spawnPassthrough(binPath, args.slice(1));
+    } else if (sub === 'version') {
+      execFileSync(binPath, ['--version'], { stdio: 'inherit' });
+    } else {
+      spawnPassthrough(binPath, args);
+    }
+  },
+
+  codekb(args = []) {
+    const sub = args[0] || 'help';
+    if (sub === 'help' || sub === '--help' || sub === '-h') {
+      console.log(`
+HeliosDB CodeKB-MCP CLI v${CODEKB_VERSION}
+
+Usage: npx heliosdb codekb <command> [args...]
+
+Commands:
+  setup [--url URL]   Create/update .mcp.json and .vscode/mcp.json (default http://127.0.0.1:8765/mcp)
+  init [flags...]     Initialize a CodeKB index (--source .)
+  ingest [flags...]   Ingest or update repository (--git-changed, --only-paths, --with-embeddings)
+  serve [flags...]    Start stdio or HTTP MCP server (--http 127.0.0.1:8765)
+  status [flags...]   Show CodeKB index status
+  doctor [flags...]   Diagnose CodeKB lock and server health
+  config <subcmd>     Show or update CodeKB user config
+  version             Show CodeKB-MCP binary version
+`);
+      return;
+    }
+    if (sub === 'setup') {
+      const urlIdx = args.indexOf('--url');
+      const url = urlIdx !== -1 && args[urlIdx + 1] ? args[urlIdx + 1] : 'http://127.0.0.1:8765/mcp';
+      const written = setupMcpConfigs(process.cwd(), url);
+      console.log(`Configured CodeKB MCP (${url}):`);
+      console.log(`  ${written.mcpJsonPath}`);
+      console.log(`  ${written.vscodeMcpPath}`);
+      return;
+    }
+    const binPath = ensureBinary('codekb');
+    if (sub === 'version') {
+      execFileSync(binPath, ['--version'], { stdio: 'inherit' });
+    } else {
+      spawnPassthrough(binPath, args);
+    }
   },
 
   version() {
     console.log(`heliosdb CLI v${VERSION}`);
-    if (isBinaryInstalled()) {
-      try {
-        execSync(`"${getBinaryPath()}" --version`, { stdio: 'inherit' });
-      } catch {}
+    console.log(`  target Nano:       v${NANO_VERSION}`);
+    console.log(`  target Proxy:      v${PROXY_VERSION}`);
+    console.log(`  target CodeKB-MCP: v${CODEKB_VERSION}`);
+    for (const component of ['nano', 'proxy', 'codekb']) {
+      const binPath = getBinaryPath(component);
+      if (fs.existsSync(binPath)) {
+        try {
+          execFileSync(binPath, ['--version'], { stdio: 'inherit' });
+        } catch {}
+      }
     }
   },
 
@@ -130,31 +403,65 @@ const commands = {
     console.log(`
 HeliosDB CLI v${VERSION}
 
-Usage: npx heliosdb <command>
+Usage: npx heliosdb <command> [args...]
 
-Commands:
-  init      Scaffold a new HeliosDB project
-  start     Start the local database server
-  studio    Open the API explorer (Swagger UI)
-  version   Show version info
-  help      Show this help
+Core Commands:
+  init              Scaffold a new HeliosDB project
+  start             Start local HeliosDB Nano v${NANO_VERSION} server
+  studio            Open API explorer (Swagger UI)
+  version           Show CLI and installed component versions
+  help              Show this help
+
+Nano v5 Pass-Through Commands:
+  dev | doctor | repl | query | shard | mcp | admin | audit | backup | restore
+
+Component Managers:
+  proxy <cmd>       Manage HeliosDB-Proxy v${PROXY_VERSION} (start, check, top, shard, cluster)
+  codekb <cmd>      Manage HeliosDB CodeKB-MCP v${CODEKB_VERSION} (setup, init, ingest, serve, status, doctor)
 
 Getting started:
   npx heliosdb init
   npx heliosdb start
+  npx heliosdb codekb setup
 
 Docs: https://heliosdb.com/docs/nano/
-Source: https://github.com/${GITHUB_REPO}
+Source: https://github.com/HeliosDatabase/HeliosDB-Nano
 `);
-  }
+  },
 };
 
-// Parse command
-const cmd = process.argv[2] || 'help';
-if (commands[cmd]) {
-  commands[cmd]();
-} else {
-  console.error(`Unknown command: ${cmd}`);
-  commands.help();
-  process.exit(1);
+const NANO_PASSTHROUGH = ['dev', 'doctor', 'repl', 'query', 'shard', 'mcp', 'admin', 'audit', 'backup', 'restore'];
+for (const sub of NANO_PASSTHROUGH) {
+  commands[sub] = (extraArgs = []) => runNanoSubcommand(sub, extraArgs);
 }
+
+function main(argv = process.argv.slice(2)) {
+  const cmd = argv[0] || 'help';
+  const rest = argv.slice(1);
+  if (commands[cmd]) {
+    commands[cmd](rest);
+  } else {
+    console.error(`Unknown command: ${cmd}`);
+    commands.help();
+    process.exit(1);
+  }
+}
+
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  VERSION,
+  NANO_VERSION,
+  PROXY_VERSION,
+  CODEKB_VERSION,
+  COMPONENTS,
+  getPlatformKey,
+  getBinarySpec,
+  getBinaryPath,
+  buildNanoStartArgs,
+  buildNanoChildEnv,
+  setupMcpConfigs,
+  main,
+};

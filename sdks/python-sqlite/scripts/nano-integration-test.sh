@@ -10,14 +10,14 @@
 # container, the network and the password file on exit.
 #
 # Environment:
-#   NANO_IMAGE  image to test (default ghcr.io/heliosdatabase/heliosdb-nano:4.41.0)
+#   NANO_IMAGE  image to test (default ghcr.io/heliosdatabase/heliosdb-nano:5.0.1)
 #   PYTHON      interpreter with pytest and psycopg2 installed (default python3)
 #
 # The tests reach the server at its address on the private network, which
 # needs a Linux Docker host (Docker Desktop does not route to container IPs).
 set -euo pipefail
 
-IMAGE="${NANO_IMAGE:-ghcr.io/heliosdatabase/heliosdb-nano:4.41.0}"
+IMAGE="${NANO_IMAGE:-ghcr.io/heliosdatabase/heliosdb-nano:5.0.1}"
 PYTHON="${PYTHON:-python3}"
 PACKAGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAME="sdk-nano-test-$("$PYTHON" -c 'import secrets; print(secrets.token_hex(4))')"

@@ -1,13 +1,33 @@
 /**
- * Branch operations and fluent query builder
+ * Branch operations and fluent query builder aligned with HeliosDB Nano v5
  */
 
 import type { HeliosDB } from './heliosdb';
-import type { QueryResult, MergeResult } from '../types';
+import type { BranchDiff, MergeResult, QueryResult } from '../types';
 
-/**
- * Branch context for use with withBranch
- */
+export function normalizeMergeStrategy(strategy: string): 'auto' | 'manual' | 'theirs' | 'ours' {
+  switch (strategy.toLowerCase()) {
+    case 'manual':
+      return 'manual';
+    case 'theirs':
+    case 'target':
+      return 'theirs';
+    case 'ours':
+    case 'source':
+      return 'ours';
+    case 'auto':
+    case 'three_way':
+    case 'fast_forward':
+    case 'rebase':
+    default:
+      return 'auto';
+  }
+}
+
+function quoteIdent(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
+}
+
 export class BranchContext {
   /** @internal */
   _merged = false;
@@ -18,77 +38,29 @@ export class BranchContext {
     readonly parent: string
   ) {}
 
-  /**
-   * Whether this branch has been merged
-   */
   get merged(): boolean {
     return this._merged;
   }
 
-  /**
-   * Execute a query on this branch
-   */
-  query<T = Record<string, unknown>>(
-    sql: string,
-    params?: unknown[]
-  ): Promise<QueryResult<T>> {
+  query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>> {
     return this.client.query<T>(sql, params, { branch: this.name });
   }
 
-  /**
-   * Execute a statement on this branch
-   */
   execute(sql: string, params?: unknown[]): Promise<number> {
     return this.client.execute(sql, params, { branch: this.name });
   }
 
-  /**
-   * Merge this branch into parent
-   */
-  async merge(strategy: 'fast_forward' | 'three_way' | 'rebase' = 'three_way'): Promise<MergeResult> {
-    const data = await this.client._request<{
-      success: boolean;
-      conflicts: Array<{
-        table: string;
-        row_id: string;
-        source_value: Record<string, unknown>;
-        target_value: Record<string, unknown>;
-      }>;
-      changes_applied: number;
-    }>('POST', `/v1/branches/${this.name}/merge`, {
-      target: this.parent,
-      strategy,
-    });
+  diff(target?: string, table?: string): Promise<BranchDiff> {
+    return this.client.diffBranch(this.name, target ?? this.parent, table);
+  }
 
+  async merge(strategy: 'auto' | 'manual' | 'theirs' | 'ours' | 'fast_forward' | 'three_way' | 'rebase' = 'auto'): Promise<MergeResult> {
+    const res = await this.client.mergeBranch(this.name, this.parent, strategy);
     this._merged = true;
-
-    return {
-      success: data.success,
-      conflicts: data.conflicts.map((c) => ({
-        table: c.table,
-        rowId: c.row_id,
-        sourceValue: c.source_value,
-        targetValue: c.target_value,
-      })),
-      changesApplied: data.changes_applied,
-    };
+    return res;
   }
 }
 
-/**
- * Fluent query builder for table operations
- *
- * @example
- * ```typescript
- * const users = await db.branches('main')
- *   .table('users')
- *   .select(['id', 'name', 'email'])
- *   .where({ active: true })
- *   .orderBy('created_at', { descending: true })
- *   .limit(10)
- *   .execute();
- * ```
- */
 export class TableQuery {
   private selectColumns?: string[];
   private whereClause?: Record<string, unknown>;
@@ -103,101 +75,65 @@ export class TableQuery {
     private readonly table: string
   ) {}
 
-  /**
-   * Select specific columns
-   */
   select(columns?: string[]): this {
-    this.selectColumns = columns;
+    if (columns !== undefined) this.selectColumns = columns;
     return this;
   }
 
-  /**
-   * Add WHERE conditions
-   */
   where(conditions: Record<string, unknown>): this {
     this.whereClause = conditions;
     return this;
   }
 
-  /**
-   * Add ORDER BY
-   */
   orderBy(column: string, options?: { descending?: boolean }): this {
     this.orderByColumn = column;
     this.orderDescending = options?.descending ?? false;
     return this;
   }
 
-  /**
-   * Limit results
-   */
   limit(n: number): this {
     this.limitValue = n;
     return this;
   }
 
-  /**
-   * Offset results
-   */
   offset(n: number): this {
     this.offsetValue = n;
     return this;
   }
 
-  /**
-   * Build SQL query
-   */
   private buildSql(): { sql: string; params: unknown[] } {
-    // SELECT clause
-    const cols = this.selectColumns
-      ? this.selectColumns.map((c) => `"${c}"`).join(', ')
-      : '*';
-
-    let sql = `SELECT ${cols} FROM "${this.table}"`;
+    const cols = this.selectColumns ? this.selectColumns.map(quoteIdent).join(', ') : '*';
+    let sql = `SELECT ${cols} FROM ${quoteIdent(this.table)}`;
     const params: unknown[] = [];
 
-    // WHERE clause
     if (this.whereClause) {
       const conditions: string[] = [];
-      let paramIndex = 1;
+      let idx = 1;
       for (const [key, value] of Object.entries(this.whereClause)) {
-        conditions.push(`"${key}" = $${paramIndex}`);
+        conditions.push(`${quoteIdent(key)} = $${idx}`);
         params.push(value);
-        paramIndex++;
+        idx++;
       }
       sql += ` WHERE ${conditions.join(' AND ')}`;
     }
 
-    // ORDER BY
     if (this.orderByColumn) {
-      const direction = this.orderDescending ? 'DESC' : 'ASC';
-      sql += ` ORDER BY "${this.orderByColumn}" ${direction}`;
+      sql += ` ORDER BY ${quoteIdent(this.orderByColumn)} ${this.orderDescending ? 'DESC' : 'ASC'}`;
     }
-
-    // LIMIT
     if (this.limitValue !== undefined) {
-      sql += ` LIMIT ${this.limitValue}`;
+      sql += ` LIMIT ${Math.trunc(this.limitValue)}`;
     }
-
-    // OFFSET
     if (this.offsetValue !== undefined) {
-      sql += ` OFFSET ${this.offsetValue}`;
+      sql += ` OFFSET ${Math.trunc(this.offsetValue)}`;
     }
-
     return { sql, params };
   }
 
-  /**
-   * Execute the query
-   */
   async execute<T = Record<string, unknown>>(): Promise<QueryResult<T>> {
     const { sql, params } = this.buildSql();
     return this.client.query<T>(sql, params, { branch: this.branch });
   }
 
-  /**
-   * Execute and return as array of objects
-   */
   async toObjects<T = Record<string, unknown>>(): Promise<T[]> {
     const result = await this.execute<T>();
     return result.toObjects();

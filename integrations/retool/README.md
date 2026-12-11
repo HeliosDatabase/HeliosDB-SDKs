@@ -22,20 +22,21 @@ The `heliosdb-datasource.json` file contains pre-built query templates. You can 
 
 | Query | Description |
 |-------|-------------|
-| `executeQuery` | Execute any SQL query |
-| `listTables` | Get all tables in the database |
-| `getTableSchema` | Get column information for a table |
-| `insertRow` | Insert a new row into a table |
-| `updateRows` | Update rows matching a condition |
-| `deleteRows` | Delete rows matching a condition |
+| `executeQuery` | Execute a SQL query via `/v1/branches/{{branch}}/query` |
+| `executeStatement` | Execute DDL/DML via `/v1/branches/{{branch}}/execute` |
+| `listTables` | Get all tables via `/v1/{{branch}}/tables` |
+| `getTableSchema` | Inspect columns via `/v1/{{branch}}/tables/{{table}}/data` |
+| `insertRow` | Insert rows via `/v1/{{branch}}/tables/{{table}}/data` |
+| `updateRows` | Update rows via `/v1/{{branch}}/tables/{{table}}/data` PUT |
+| `deleteRows` | Delete rows via `/v1/{{branch}}/tables/{{table}}/data` DELETE |
 
 ### Vector Search
 
 | Query | Description |
 |-------|-------------|
-| `vectorSearch` | Semantic similarity search |
+| `vectorSearch` | Semantic similarity search (unwraps `data.results`) |
 | `storeDocument` | Store text with auto-embedding |
-| `listVectorStores` | List all vector stores |
+| `listVectorStores` | List all vector stores (unwraps `data`) |
 | `createVectorStore` | Create a new vector store |
 
 ### Agent Memory
@@ -53,14 +54,16 @@ The `heliosdb-datasource.json` file contains pre-built query templates. You can 
 | `listBranches` | List all database branches |
 | `createBranch` | Create a new branch |
 | `mergeBranch` | Merge branches |
-| `timeTravelQuery` | Query data at a point in time |
+| `timeTravelQuery` | Read historical rows via `as_of` parameter |
 
-### AI Features
+### AI, Proxy & CodeKB Features
 
 | Query | Description |
 |-------|-------------|
-| `chatCompletion` | RAG-enabled chat completion |
-| `naturalLanguageQuery` | Query using natural language |
+| `chatCompletion` | RAG-enabled chat completion (`/v1/chat/completions`) |
+| `naturalLanguageQuery` | Generate SQL via `/v1/chat/completions` |
+| `proxySql` | Execute SQL through HeliosDB Proxy (`:9093/sql`) |
+| `codekbAsk` | Query CodeKB-MCP `v0.3.0` `helios` gateway |
 
 ## Example Usage
 

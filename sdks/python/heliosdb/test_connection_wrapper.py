@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
-from HELIOSDB_SQLITE_CONNECTION_WRAPPER import (
+from heliosdb.HELIOSDB_SQLITE_CONNECTION_WRAPPER import (
     Connection,
     ConnectionConfig,
     ConnectionManager,
@@ -27,7 +27,7 @@ from HELIOSDB_SQLITE_CONNECTION_WRAPPER import (
     ConnectionState,
     connect,
 )
-from HELIOSDB_SQLITE_URI_PARSER import (
+from heliosdb.HELIOSDB_SQLITE_URI_PARSER import (
     CacheMode,
     HeliosDBMode,
     ParsedURI,
@@ -76,7 +76,7 @@ class TestURIParser(unittest.TestCase):
 
         self.assertEqual(result.sqlite_mode, SQLiteOpenMode.READ_ONLY)
         self.assertEqual(result.cache_mode, CacheMode.SHARED)
-        self.assertEqual(result.parameters["timeout"], "5000")
+        self.assertEqual(result.parameters["timeout"], 5000)
 
     def test_parse_uri_with_mode_parameter(self):
         """Test parsing URI with mode parameter."""
@@ -271,8 +271,8 @@ class TestConnection(unittest.TestCase):
         mock_client = MagicMock()
         mock_heliosdb.return_value = mock_client
 
-        parsed_uri = parse_uri("sqlite:///:memory:")
-        config = ConnectionConfig(uri="sqlite:///:memory:")
+        parsed_uri = parse_uri("heliosdb://localhost:8080")
+        config = ConnectionConfig(uri="heliosdb://localhost:8080")
 
         conn = Connection(parsed_uri, config)
         conn.connect()
@@ -287,8 +287,8 @@ class TestConnection(unittest.TestCase):
         mock_client.close = MagicMock()
         mock_heliosdb.return_value = mock_client
 
-        parsed_uri = parse_uri("sqlite:///:memory:")
-        config = ConnectionConfig(uri="sqlite:///:memory:")
+        parsed_uri = parse_uri("heliosdb://localhost:8080")
+        config = ConnectionConfig(uri="heliosdb://localhost:8080")
 
         conn = Connection(parsed_uri, config)
         conn.connect()
@@ -305,8 +305,8 @@ class TestConnection(unittest.TestCase):
         mock_client.query.return_value = mock_result
         mock_heliosdb.return_value = mock_client
 
-        parsed_uri = parse_uri("sqlite:///:memory:")
-        config = ConnectionConfig(uri="sqlite:///:memory:")
+        parsed_uri = parse_uri("heliosdb://localhost:8080")
+        config = ConnectionConfig(uri="heliosdb://localhost:8080")
 
         conn = Connection(parsed_uri, config)
         conn.connect()
@@ -323,8 +323,8 @@ class TestConnection(unittest.TestCase):
         mock_client = MagicMock()
         mock_heliosdb.return_value = mock_client
 
-        parsed_uri = parse_uri("sqlite:///:memory:")
-        config = ConnectionConfig(uri="sqlite:///:memory:")
+        parsed_uri = parse_uri("heliosdb://localhost:8080")
+        config = ConnectionConfig(uri="heliosdb://localhost:8080")
 
         conn = Connection(parsed_uri, config)
 
@@ -344,7 +344,7 @@ class TestConnectionPool(unittest.TestCase):
         mock_heliosdb.return_value = MagicMock()
 
         pool = ConnectionPool(
-            "sqlite:///:memory:",
+            "heliosdb://localhost:8080",
             min_connections=2,
             max_connections=5,
             auto_connect=False,
@@ -359,7 +359,7 @@ class TestConnectionPool(unittest.TestCase):
         mock_heliosdb.return_value = MagicMock()
 
         pool = ConnectionPool(
-            "sqlite:///:memory:",
+            "heliosdb://localhost:8080",
             min_connections=1,
             auto_connect=True,
         )
@@ -374,7 +374,7 @@ class TestConnectionPool(unittest.TestCase):
         mock_heliosdb.return_value = MagicMock()
 
         pool = ConnectionPool(
-            "sqlite:///:memory:",
+            "heliosdb://localhost:8080",
             min_connections=1,
             auto_connect=True,
         )
@@ -397,7 +397,7 @@ class TestConnectionPool(unittest.TestCase):
         mock_heliosdb.return_value = MagicMock()
 
         pool = ConnectionPool(
-            "sqlite:///:memory:",
+            "heliosdb://localhost:8080",
             min_connections=2,
             auto_connect=True,
         )
@@ -416,7 +416,7 @@ class TestConnectionManager(unittest.TestCase):
         """Test connection manager creation."""
         mock_heliosdb.return_value = MagicMock()
 
-        manager = ConnectionManager("sqlite:///:memory:")
+        manager = ConnectionManager("heliosdb://localhost:8080")
 
         self.assertIsNotNone(manager)
         self.assertIsNotNone(manager.parsed_uri)
@@ -429,7 +429,7 @@ class TestConnectionManager(unittest.TestCase):
         mock_client.query.return_value = mock_result
         mock_heliosdb.return_value = mock_client
 
-        manager = ConnectionManager("sqlite:///:memory:")
+        manager = ConnectionManager("heliosdb://localhost:8080")
 
         result = manager.execute("SELECT 1")
 
@@ -440,7 +440,7 @@ class TestConnectionManager(unittest.TestCase):
         """Test manager as context manager."""
         mock_heliosdb.return_value = MagicMock()
 
-        with ConnectionManager("sqlite:///:memory:") as manager:
+        with ConnectionManager("heliosdb://localhost:8080") as manager:
             self.assertIsNotNone(manager)
 
     @patch("heliosdb.HELIOSDB_SQLITE_CONNECTION_WRAPPER.HeliosDB")
@@ -449,7 +449,7 @@ class TestConnectionManager(unittest.TestCase):
         mock_heliosdb.return_value = MagicMock()
 
         manager = ConnectionManager(
-            "sqlite:///:memory:",
+            "heliosdb://localhost:8080",
             enable_pooling=True,
             max_connections=5,
         )
@@ -462,7 +462,7 @@ class TestConnectionManager(unittest.TestCase):
         """Test convenience connect() function."""
         mock_heliosdb.return_value = MagicMock()
 
-        with connect("sqlite:///:memory:") as manager:
+        with connect("heliosdb://localhost:8080") as manager:
             self.assertIsInstance(manager, ConnectionManager)
 
 
@@ -478,7 +478,7 @@ class TestThreadSafety(unittest.TestCase):
         mock_heliosdb.return_value = mock_client
 
         pool = ConnectionPool(
-            "sqlite:///:memory:",
+            "heliosdb://localhost:8080",
             max_connections=5,
             auto_connect=True,
         )

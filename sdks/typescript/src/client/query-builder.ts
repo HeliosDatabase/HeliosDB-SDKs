@@ -1,204 +1,192 @@
 /**
- * Supabase-compatible fluent query builder for HeliosDB
- *
- * Provides a familiar PostgREST-style API for querying tables
- * without writing raw SQL.
- *
- * @example
- * ```typescript
- * const { data, error } = await db.from('users')
- *   .select('id, name, email')
- *   .eq('active', true)
- *   .order('created_at', { ascending: false })
- *   .limit(10);
- * ```
+ * Supabase / PostgREST-compatible fluent CRUD builder targeting /rest/v1/*
  */
 
 export class QueryBuilder {
-  private table: string;
-  private baseUrl: string;
-  private apiKey: string;
-  private _select: string = '*';
-  private _filters: string[] = [];
+  private readonly table: string;
+  private readonly baseUrl: string;
+  private readonly apiKey: string;
+  private readonly fetchImpl: typeof fetch;
+  private method: 'GET' | 'POST' | 'PATCH' | 'DELETE' = 'GET';
+  private _select = '*';
+  private _body: unknown = undefined;
+  private readonly _filters: Array<[string, string]> = [];
   private _order?: string;
   private _limit?: number;
   private _offset?: number;
+  private readonly _prefer: string[] = [];
+  private _isSingle = false;
 
-  constructor(table: string, baseUrl: string, apiKey: string) {
+  constructor(table: string, baseUrl: string, apiKey: string, fetchImpl?: typeof fetch) {
     this.table = table;
-    this.baseUrl = baseUrl;
+    this.baseUrl = baseUrl.replace(/\/$/, '');
     this.apiKey = apiKey;
+    this.fetchImpl = fetchImpl ?? globalThis.fetch;
   }
 
-  /**
-   * Select specific columns
-   *
-   * @param columns - Comma-separated column names or '*' for all
-   */
-  select(columns: string = '*'): this {
+  select(columns = '*'): this {
+    this.method = 'GET';
     this._select = columns;
     return this;
   }
 
-  /**
-   * Filter where column equals value
-   */
-  eq(column: string, value: unknown): this {
-    this._filters.push(`${column}=eq.${value}`);
+  insert(
+    rows: Record<string, unknown> | Record<string, unknown>[],
+    opts?: { returning?: 'minimal' | 'representation' }
+  ): this {
+    this.method = 'POST';
+    this._body = rows;
+    this._prefer.push(`return=${opts?.returning ?? 'representation'}`);
     return this;
   }
 
-  /**
-   * Filter where column does not equal value
-   */
-  neq(column: string, value: unknown): this {
-    this._filters.push(`${column}=neq.${value}`);
+  upsert(
+    rows: Record<string, unknown> | Record<string, unknown>[],
+    opts?: { onConflict?: string; ignoreDuplicates?: boolean; returning?: 'minimal' | 'representation' }
+  ): this {
+    this.method = 'POST';
+    this._body = rows;
+    this._prefer.push(`resolution=${opts?.ignoreDuplicates ? 'ignore-duplicates' : 'merge-duplicates'}`);
+    this._prefer.push(`return=${opts?.returning ?? 'representation'}`);
+    if (opts?.onConflict) {
+      this._filters.push(['on_conflict', opts.onConflict]);
+    }
     return this;
   }
 
-  /**
-   * Filter where column is greater than value
-   */
-  gt(column: string, value: unknown): this {
-    this._filters.push(`${column}=gt.${value}`);
+  update(
+    values: Record<string, unknown>,
+    opts?: { returning?: 'minimal' | 'representation' }
+  ): this {
+    this.method = 'PATCH';
+    this._body = values;
+    this._prefer.push(`return=${opts?.returning ?? 'representation'}`);
     return this;
   }
 
-  /**
-   * Filter where column is greater than or equal to value
-   */
-  gte(column: string, value: unknown): this {
-    this._filters.push(`${column}=gte.${value}`);
+  delete(opts?: { returning?: 'minimal' | 'representation' }): this {
+    this.method = 'DELETE';
+    this._prefer.push(`return=${opts?.returning ?? 'representation'}`);
     return this;
   }
 
-  /**
-   * Filter where column is less than value
-   */
-  lt(column: string, value: unknown): this {
-    this._filters.push(`${column}=lt.${value}`);
+  eq(col: string, val: unknown): this {
+    this._filters.push([col, `eq.${val}`]);
     return this;
   }
 
-  /**
-   * Filter where column is less than or equal to value
-   */
-  lte(column: string, value: unknown): this {
-    this._filters.push(`${column}=lte.${value}`);
+  neq(col: string, val: unknown): this {
+    this._filters.push([col, `neq.${val}`]);
     return this;
   }
 
-  /**
-   * Filter where column matches pattern (case-sensitive)
-   */
-  like(column: string, value: string): this {
-    this._filters.push(`${column}=like.${value}`);
+  gt(col: string, val: unknown): this {
+    this._filters.push([col, `gt.${val}`]);
     return this;
   }
 
-  /**
-   * Filter where column matches pattern (case-insensitive)
-   */
-  ilike(column: string, value: string): this {
-    this._filters.push(`${column}=ilike.${value}`);
+  gte(col: string, val: unknown): this {
+    this._filters.push([col, `gte.${val}`]);
     return this;
   }
 
-  /**
-   * Filter where column value is in the given list
-   */
-  in(column: string, values: unknown[]): this {
-    this._filters.push(`${column}=in.(${values.join(',')})`);
+  lt(col: string, val: unknown): this {
+    this._filters.push([col, `lt.${val}`]);
     return this;
   }
 
-  /**
-   * Filter where column is null, true, or false
-   */
-  is(column: string, value: 'null' | 'true' | 'false'): this {
-    this._filters.push(`${column}=is.${value}`);
+  lte(col: string, val: unknown): this {
+    this._filters.push([col, `lte.${val}`]);
     return this;
   }
 
-  /**
-   * Order results by column
-   *
-   * @param column - Column name to sort by
-   * @param opts - Sort options; ascending defaults to true
-   */
+  like(col: string, pattern: string): this {
+    this._filters.push([col, `like.${pattern}`]);
+    return this;
+  }
+
+  ilike(col: string, pattern: string): this {
+    this._filters.push([col, `ilike.${pattern}`]);
+    return this;
+  }
+
+  is(col: string, val: null | boolean): this {
+    this._filters.push([col, `is.${val}`]);
+    return this;
+  }
+
+  in(col: string, vals: unknown[]): this {
+    this._filters.push([col, `in.(${vals.join(',')})`]);
+    return this;
+  }
+
   order(column: string, opts?: { ascending?: boolean }): this {
     this._order = `${column}.${opts?.ascending === false ? 'desc' : 'asc'}`;
     return this;
   }
 
-  /**
-   * Limit the number of rows returned
-   */
   limit(n: number): this {
     this._limit = n;
     return this;
   }
 
-  /**
-   * Skip the first n rows
-   */
   offset(n: number): this {
     this._offset = n;
     return this;
   }
 
-  /**
-   * Execute the query and return results
-   *
-   * @returns Object with data array and error (null on success)
-   */
   async execute(): Promise<{ data: unknown[]; error: string | null }> {
     const params = new URLSearchParams();
-    params.set('select', this._select);
-    for (const f of this._filters) {
-      const eqIndex = f.indexOf('=');
-      if (eqIndex === -1) continue;
-      const key = f.substring(0, eqIndex);
-      const val = f.substring(eqIndex + 1);
-      params.append(key, val);
+    if (this.method === 'GET' && this._select) {
+      params.set('select', this._select);
+    }
+    for (const [k, v] of this._filters) {
+      params.append(k, v);
     }
     if (this._order) params.set('order', this._order);
     if (this._limit !== undefined) params.set('limit', String(this._limit));
     if (this._offset !== undefined) params.set('offset', String(this._offset));
 
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: this._isSingle ? 'application/vnd.pgrst.object+json' : 'application/json',
+    };
+    if (this.apiKey) {
+      headers['apikey'] = this.apiKey;
+      headers['X-API-Key'] = this.apiKey;
+    }
+    if (this._prefer.length > 0) {
+      headers['Prefer'] = this._prefer.join(', ');
+    }
+
+    const qs = params.toString();
+    const url = `${this.baseUrl}/rest/v1/${this.table}${qs ? `?${qs}` : ''}`;
+
     try {
-      const resp = await fetch(`${this.baseUrl}/rest/v1/${this.table}?${params}`, {
-        headers: { 'apikey': this.apiKey, 'Content-Type': 'application/json' }
-      });
+      const init: RequestInit = { method: this.method, headers };
+      if (this._body !== undefined) {
+        init.body = JSON.stringify(this._body);
+      }
+      const resp = await this.fetchImpl(url, init);
       if (!resp.ok) return { data: [], error: await resp.text() };
-      const data = await resp.json() as unknown[];
-      return { data, error: null };
+      const text = await resp.text();
+      const parsed = text ? (JSON.parse(text) as unknown) : [];
+      return { data: Array.isArray(parsed) ? parsed : [parsed], error: null };
     } catch (e: unknown) {
       const message = e instanceof Error ? e.message : String(e);
       return { data: [], error: message };
     }
   }
 
-  /**
-   * Allow awaiting the builder directly.
-   *
-   * @example
-   * ```typescript
-   * const { data, error } = await db.from('users').select('*').eq('id', 1);
-   * ```
-   */
   then(
     resolve: (v: { data: unknown[]; error: string | null }) => void,
     reject?: (e: unknown) => void
-  ) {
+  ): Promise<void> {
     return this.execute().then(resolve, reject);
   }
 
-  /**
-   * Execute and return exactly one row.
-   * Returns an error if the query returns zero rows.
-   */
   async single(): Promise<{ data: unknown | null; error: string | null }> {
+    this._isSingle = true;
     const result = await this.limit(1).execute();
     if (result.error) return { data: null, error: result.error };
     const first = result.data.length > 0 ? result.data[0] : null;
@@ -208,12 +196,9 @@ export class QueryBuilder {
     return { data: first, error: null };
   }
 
-  /**
-   * Execute and return at most one row.
-   * Returns null data (without error) if no rows match.
-   */
   async maybeSingle(): Promise<{ data: unknown | null; error: string | null }> {
     const result = await this.limit(1).execute();
+    if (result.error) return { data: null, error: result.error };
     const first = result.data.length > 0 ? result.data[0] : null;
     return { data: first ?? null, error: null };
   }

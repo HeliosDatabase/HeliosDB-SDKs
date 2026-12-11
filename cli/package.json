@@ -1,11 +1,25 @@
 {
   "name": "heliosdb",
-  "version": "3.10.0",
-  "description": "HeliosDB CLI — PostgreSQL & MySQL compatible embedded database",
+  "version": "4.0.0",
+  "description": "HeliosDB CLI — Manage HeliosDB-Nano v5, HeliosDB-Proxy v3.3, and CodeKB-MCP v0.3",
   "bin": {
     "heliosdb": "./index.js"
   },
-  "keywords": ["database", "postgresql", "mysql", "sqlite", "embedded", "vector-search", "supabase-alternative"],
+  "scripts": {
+    "test": "node --test test.js"
+  },
+  "keywords": [
+    "database",
+    "postgresql",
+    "mysql",
+    "sqlite",
+    "embedded",
+    "vector-search",
+    "sharding",
+    "mcp",
+    "proxy",
+    "supabase-alternative"
+  ],
   "author": "HeliosDB Team <support@heliosdb.com>",
   "license": "Apache-2.0",
   "repository": {

@@ -1,8 +1,8 @@
 {
   "name": "heliosdb-vscode",
   "displayName": "HeliosDB",
-  "description": "HeliosDB integration for VS Code - AI-native database with vector search, branching, and agent memory",
-  "version": "2.8.0",
+  "description": "HeliosDB integration for VS Code - Nano v5, Proxy v3.3.2, and CodeKB-MCP v0.3.0",
+  "version": "3.0.0",
   "publisher": "heliosdb",
   "license": "Apache-2.0",
   "icon": "images/icon.png",
@@ -103,6 +103,31 @@
       {
         "command": "heliosdb.showTimeline",
         "title": "Show Timeline",
+        "category": "HeliosDB"
+      },
+      {
+        "command": "heliosdb.proxyExplainRoute",
+        "title": "Proxy: Explain Routing & Shard Slot",
+        "category": "HeliosDB"
+      },
+      {
+        "command": "heliosdb.proxyShardStatus",
+        "title": "Proxy: Show Shard Map",
+        "category": "HeliosDB"
+      },
+      {
+        "command": "heliosdb.proxyVitals",
+        "title": "Proxy: Show Cluster Vitals",
+        "category": "HeliosDB"
+      },
+      {
+        "command": "heliosdb.codekbAsk",
+        "title": "CodeKB: Ask Repository Question",
+        "category": "HeliosDB"
+      },
+      {
+        "command": "heliosdb.codekbSetupMcp",
+        "title": "CodeKB: Configure MCP Server",
         "category": "HeliosDB"
       }
     ],
@@ -264,6 +289,31 @@
           "enum": ["table", "json", "csv"],
           "default": "table",
           "description": "Default result format"
+        },
+        "heliosdb.proxyUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:9093",
+          "description": "HeliosDB Proxy SQL HTTP URL"
+        },
+        "heliosdb.proxyAdminUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:9090",
+          "description": "HeliosDB Proxy Admin URL"
+        },
+        "heliosdb.tenantId": {
+          "type": "string",
+          "default": "",
+          "description": "Default Proxy X-Helios-Tenant header"
+        },
+        "heliosdb.codekbMcpUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8765/mcp",
+          "description": "CodeKB-MCP v0.3.0 Streamable HTTP endpoint"
+        },
+        "heliosdb.codekbAutoRefreshOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run incremental heliosdb-codekb-mcp index --only-paths on file save"
         }
       }
     },

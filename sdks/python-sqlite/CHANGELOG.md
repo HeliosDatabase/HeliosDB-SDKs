@@ -2,7 +2,19 @@
 
 All notable changes to `heliosdb-sqlite` are listed here.
 
-## 3.1.0 (unreleased)
+## 3.2.0
+
+### Added & Updated
+
+- Updated Nano compatibility target to `5.0.1` (`__heliosdb_version__ = "5.0.1"`, SQLite API `3.45.0`).
+- Implemented real `Connection.iterdump()` using `information_schema.tables` + `PRAGMA table_info`, feeding `Connection.backup()`.
+- Updated `Connection.switch_branch()` to execute `USE BRANCH <name>` cleanly and clear connection caches.
+- Added `Connection.pipe_query()` for HeliosDB Nano v5 pipe-syntax queries and `Connection.set_tenant()`, `get_resume_token()`, `set_resume_token()` for HeliosDB Proxy routing/RYW metadata.
+- Passed `open_read_only` cleanly when connecting via `heliosdb-nano-embedded` in read-only mode.
+- Made `heliosdb-sqlite-check` (`heliosdb_sqlite.cli`) self-contained for both embedded binding and `heliosdb-nano` REPL fallback modes.
+- Made `HELIOSDB_NANO_MANIFEST` PyO3 compilation strictly opt-in in `setup.py` and relaxed `numpy>=1.20.0` / build requirements in `pyproject.toml`.
+
+## 3.1.0
 
 ### Fixed
 

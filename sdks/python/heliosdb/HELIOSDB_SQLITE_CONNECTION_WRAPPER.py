@@ -193,7 +193,7 @@ class Connection:
     @property
     def is_connected(self) -> bool:
         """Check if connection is established."""
-        if self.state != ConnectionState.CONNECTED:
+        if self.state not in (ConnectionState.CONNECTED, ConnectionState.IDLE):
             return False
         # Connected if either REST client or embedded connection is available
         has_rest_client = self._client is not None
@@ -387,6 +387,7 @@ class Connection:
             self.metrics.successful_queries += 1
             self.metrics.total_time_ms += elapsed_ms
             self.metrics.last_used_at = time.time()
+            self.state = ConnectionState.CONNECTED
 
             logger.debug(f"Query executed in {elapsed_ms:.2f}ms")
 
@@ -450,6 +451,7 @@ class ConnectionPool:
             uri: Database URI
             **config_kwargs: Configuration parameters
         """
+        config_kwargs.pop("enable_pooling", None)
         self.config = ConnectionConfig(uri=uri, enable_pooling=True, **config_kwargs)
         self.parsed_uri = URIParser.parse(uri, expand_env=self.config.expand_env)
 

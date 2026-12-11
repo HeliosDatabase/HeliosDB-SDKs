@@ -1,0 +1,15 @@
+[package]
+name = "heliosdb-proxy-plugin-sdk"
+version = "0.1.0"
+edition = "2021"
+authors = ["HeliosDB Team <support@heliosdb.com>"]
+license = "Apache-2.0"
+description = "WASM plugin SDK for HeliosDB-Proxy (v3.0 - v3.3+)"
+repository = "https://github.com/HeliosDatabase/HeliosDB-SDKs"
+readme = "README.md"
+keywords = ["heliosdb", "proxy", "wasm", "plugin", "postgresql"]
+categories = ["wasm", "database", "no-std"]
+
+[dependencies]
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+serde_json = { version = "1.0", default-features = false, features = ["alloc"] }

@@ -1,17 +1,16 @@
-# HeliosDB Go client
+# HeliosDB Go Client
 
-Go client for the HeliosDB REST API (`/v1/...`): SQL queries, branches,
-vector search, agent memory and time-travel queries. It works with HeliosDB
-Nano and HeliosDB Lite, which serve these `/v1/...` endpoints.
+Go client for **HeliosDB-Nano (`v5.0+`)**, **HeliosDB-Proxy (`v3.3+`)**, and **HeliosDB-CodeKB-MCP (`v0.3+`)** with zero external dependencies.
 
-It does **not** work with HeliosDB Full. Full's HTTP API is served under
-`/api/v1/...` and has no branch endpoints, so every call from this client
-returns 404. For Full, use a standard Go PostgreSQL driver such as
-[pgx](https://github.com/jackc/pgx) over the PostgreSQL wire protocol (port
-5432 by default). You can do the same with Nano and Lite for plain SQL.
+- Direct Nano `/v1/...` HTTP routes (`Query`, `Execute`, `QueryAt` via `AS OF TIMESTAMP`, `ListTables`/`QueryTableData` on `/v1/:name/tables*`, branches/merge/diff, `/v1/vectors/*` `ApiResponse` unwrapping, `/v1/documents/*`, `/v1/agents/memory/*`, `/v1/chat/*`, `/v1/schema/*`, `/v1/queries/*`)
+- Stateful HTTP transactions over Nano Hrana `/v2/pipeline` (`BeginPipelineTx`)
+- PostgREST CRUD/RPC (`/rest/v1/*`) and Auth (`/auth/v1/*`)
+- Exact 16,384-slot `HDBSlotV1` (`partition_hash_v1`) sharding client hashing & `HDB01`–`HDB06` / Proxy SQLSTATE error classification
+- **HeliosDB-Proxy** serverless `POST /sql` (`:9093`) & GraphQL (`:9091`) clients with automatic causal `X-Helios-Resume-Token` / `X-Helios-Commit-LSN` RYW tracking, zero-trust auth, `:9090` control plane (`ProxyAdminClient`), and PG-wire `BuildProxyDSN` / `HintBuilder`
+- **HeliosDB-CodeKB-MCP** (`:8765/mcp`) & Nano/Proxy MCP client (`CodeKBClient`, `MCPClient`) decoding `helios.answer_card.v1`
 
-To write HeliosDB Full stored procedures in Go (compiled to WebAssembly), see
-the separate module in [`wasm/`](wasm/).
+For HeliosDB-Proxy WASM plugins in Go/TinyGo, see [`proxy-plugin-wasm/`](proxy-plugin-wasm/).
+For HeliosDB Full stored procedures (not currently enabled on `heliosdb-full`), see [`wasm/`](wasm/).
 
 ## Install
 
@@ -19,14 +18,7 @@ the separate module in [`wasm/`](wasm/).
 go get github.com/HeliosDatabase/HeliosDB-SDKs/sdks/go@latest
 ```
 
-The module lives in a subdirectory of the
-[HeliosDB-SDKs](https://github.com/HeliosDatabase/HeliosDB-SDKs) repository and
-is versioned with tags of the form `sdks/go/vX.Y.Z`. Request a specific
-release with `@vX.Y.Z` (for example `@v0.1.0`).
-
-## Usage
-
-The package name is `heliosdb`; an explicit import alias keeps that clear:
+## Quickstart
 
 ```go
 package main
@@ -40,29 +32,37 @@ import (
 )
 
 func main() {
+	ctx := context.Background()
+
+	// 1. HeliosDB-Nano REST + Hrana v2
 	client, err := heliosdb.NewClient("http://localhost:8080",
-		heliosdb.WithAPIKey("your-api-key"),
+		heliosdb.WithBasicAuth("postgres", "secret"),
 		heliosdb.WithBranch("main"),
 	)
 	if err != nil {
 		log.Fatal(err)
 	}
-
-	ctx := context.Background()
 	res, err := client.Query(ctx, "SELECT * FROM users WHERE id = $1", 1)
 	if err != nil {
 		log.Fatal(err)
 	}
 	fmt.Println(res.Rows)
 
-	hits, err := client.VectorSearch(ctx, "documents", "hello world",
-		heliosdb.WithTopK(10),
-		heliosdb.WithMinScore(0.7),
+	// 2. HeliosDB-Proxy serverless SQL with automatic causal ResumeToken RYW
+	proxyClient, _ := heliosdb.NewProxySQLClient("http://127.0.0.1:9093",
+		heliosdb.WithProxyTenant("acme"),
+		heliosdb.WithProxyBearerToken("jwt-token"),
 	)
-	if err != nil {
-		log.Fatal(err)
+	_, _ = proxyClient.Query(ctx, "INSERT INTO events (kind) VALUES ($1)", "login")
+	events, _ := proxyClient.Query(ctx, "SELECT * FROM events")
+	fmt.Println(events.RowCount, "resume_token:", proxyClient.ResumeToken())
+
+	// 3. HeliosDB-CodeKB-MCP v0.3
+	kb := heliosdb.NewCodeKBClient("http://127.0.0.1:8765/mcp")
+	card, _ := kb.Ask(ctx, "How does hybrid search work?", "answer", 1500)
+	if card.AnswerCard != nil {
+		fmt.Println(card.AnswerCard.Summary)
 	}
-	fmt.Println(hits)
 }
 ```
 
@@ -70,8 +70,8 @@ func main() {
 
 ```bash
 cd sdks/go
-go build ./...
-go test ./...
+go vet ./...
+go test -v ./...
 ```
 
 ## License

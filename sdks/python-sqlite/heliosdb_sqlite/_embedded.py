@@ -135,9 +135,10 @@ _SEQUENCE_OWNERS: Dict[str, int] = {}
 class EmbeddedBackend:
     """One sqlite3 Connection's view of an in-process Nano database."""
 
-    def __init__(self, module: Any, path: Optional[str], timeout: float):
+    def __init__(self, module: Any, path: Optional[str], timeout: float, read_only: bool = False):
         self._module = module
         self._timeout = timeout
+        self._read_only = read_only
         self._owner = False   # holds the handle's write lock (open transaction)
         self._columns_cache: Dict[str, Dict[str, str]] = {}
         # result types of expression columns, by statement (see _expression_types)
@@ -151,15 +152,21 @@ class EmbeddedBackend:
                 _SEQUENCE_OWNERS.clear()
         else:
             key = os.path.abspath(path)
+            cache_key = f"{key}::ro" if read_only else key
             with _HANDLES_LOCK:
-                handle = _HANDLES.get(key)
+                handle = _HANDLES.get(cache_key)
                 if handle is None:
-                    os.makedirs(os.path.dirname(key) or '.', exist_ok=True)
-                    handle = _Handle(module.EmbeddedDatabase(key))
-                    _HANDLES[key] = handle
+                    if read_only and hasattr(module.EmbeddedDatabase, 'open_read_only'):
+                        db_obj = module.EmbeddedDatabase.open_read_only(key)
+                    else:
+                        if not read_only:
+                            os.makedirs(os.path.dirname(key) or '.', exist_ok=True)
+                        db_obj = module.EmbeddedDatabase(key)
+                    handle = _Handle(db_obj)
+                    _HANDLES[cache_key] = handle
                     _SEQUENCE_OWNERS.clear()
                 handle.refs += 1
-            self._key = key
+            self._key = cache_key
             self._handle = handle
 
     # -- lifecycle ---------------------------------------------------------
