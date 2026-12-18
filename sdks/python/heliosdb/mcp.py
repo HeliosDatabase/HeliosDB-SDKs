@@ -1,4 +1,4 @@
-"""Streamable HTTP MCP client and CodeKB-MCP v0.3.0 ('helios' gateway) client."""
+"""Streamable HTTP MCP client and CodeKB-MCP v0.5.0 ('helios' gateway) client."""
 
 from __future__ import annotations
 
@@ -305,7 +305,7 @@ def _to_answer_card(raw: Any) -> AnswerCardV1:
 
 
 class CodeKBClient:
-    """High-level CodeKB-MCP v0.3.0 client wrapping the unified 'helios' gateway tool."""
+    """High-level CodeKB-MCP v0.5.0 client wrapping the unified 'helios' gateway tool."""
 
     def __init__(self, endpoint_url: str = "http://127.0.0.1:8765/mcp", **kwargs: Any) -> None:
         self.mcp = MCPClient(endpoint_url, **kwargs)
@@ -460,7 +460,7 @@ class CodeKBClient:
 
 
 class AsyncCodeKBClient:
-    """Async CodeKB-MCP v0.3.0 client wrapping the unified 'helios' gateway tool."""
+    """Async CodeKB-MCP v0.5.0 client wrapping the unified 'helios' gateway tool."""
 
     def __init__(self, endpoint_url: str = "http://127.0.0.1:8765/mcp", **kwargs: Any) -> None:
         self.mcp = AsyncMCPClient(endpoint_url, **kwargs)

@@ -1,4 +1,4 @@
-"""HeliosDB async client for AutoGen integration (Nano v5, Proxy v3.3.2, CodeKB-MCP v0.3.0)."""
+"""HeliosDB async client for AutoGen integration (Nano v5.3.1, Proxy v3.3.2, CodeKB-MCP v0.5.0)."""
 
 from __future__ import annotations
 
@@ -87,7 +87,7 @@ class VectorSearchResult(BaseModel):
 
 
 class HeliosDBClient:
-    """Async HTTP client for Nano v5, Proxy v3.3.2, and CodeKB-MCP v0.3.0."""
+    """Async HTTP client for Nano v5.3.1, Proxy v3.3.2, and CodeKB-MCP v0.5.0."""
 
     def __init__(
         self,

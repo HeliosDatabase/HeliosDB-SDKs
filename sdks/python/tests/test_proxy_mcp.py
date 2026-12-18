@@ -1,4 +1,4 @@
-"""Tests for Proxy v3.3.2 SQL/Admin/DSN/Hints and CodeKB-MCP v0.3.0 clients."""
+"""Tests for Proxy v3.3.2 SQL/Admin/DSN/Hints and CodeKB-MCP v0.5.0 clients."""
 
 from __future__ import annotations
 

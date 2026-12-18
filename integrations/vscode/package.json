@@ -1,7 +1,7 @@
 {
   "name": "heliosdb-vscode",
   "displayName": "HeliosDB",
-  "description": "HeliosDB integration for VS Code - Nano v5, Proxy v3.3.2, and CodeKB-MCP v0.3.0",
+  "description": "HeliosDB integration for VS Code - Nano v5.3.1, Proxy v3.3.2, and CodeKB-MCP v0.5.0",
   "version": "3.0.0",
   "publisher": "heliosdb",
   "license": "Apache-2.0",
@@ -308,7 +308,7 @@
         "heliosdb.codekbMcpUrl": {
           "type": "string",
           "default": "http://127.0.0.1:8765/mcp",
-          "description": "CodeKB-MCP v0.3.0 Streamable HTTP endpoint"
+          "description": "CodeKB-MCP v0.5.0 Streamable HTTP endpoint"
         },
         "heliosdb.codekbAutoRefreshOnSave": {
           "type": "boolean",

@@ -554,7 +554,7 @@ class HeliosDBRetriever(BaseRetriever if LANGCHAIN_AVAILABLE else object):  # ty
 
 
 class HeliosDBCodeKBRetriever(BaseRetriever if LANGCHAIN_AVAILABLE else object):  # type: ignore
-    """LangChain retriever backed by HeliosDB-CodeKB-MCP v0.3.0 (`helios` ask action)."""
+    """LangChain retriever backed by HeliosDB-CodeKB-MCP v0.5.0 (`helios` ask action)."""
 
     endpoint_url: str = "http://127.0.0.1:8765/mcp"
     api_key: Optional[str] = None

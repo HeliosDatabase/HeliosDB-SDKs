@@ -64,7 +64,7 @@ export class HeliosDbApi implements ICredentialType {
       name: 'codekbMcpUrl',
       type: 'string',
       default: 'http://127.0.0.1:8765/mcp',
-      description: 'Streamable HTTP MCP endpoint for CodeKB-MCP v0.3.0',
+      description: 'Streamable HTTP MCP endpoint for CodeKB-MCP v0.5.0',
     },
   ];
 }

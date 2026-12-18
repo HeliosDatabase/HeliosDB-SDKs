@@ -1,7 +1,7 @@
 /**
  * HeliosDB Zapier Integration (v3.0.0)
  *
- * Supports Nano v5.0.1, Proxy v3.3.2, and CodeKB-MCP v0.3.0.
+ * Supports Nano v5.3.1, Proxy v3.3.2, and CodeKB-MCP v0.5.0.
  */
 
 const { version } = require('./package.json');
@@ -375,7 +375,7 @@ const proxySqlAction = {
 const codekbAskAction = {
   key: 'codekb_ask',
   noun: 'CodeKB Answer',
-  display: { label: 'CodeKB Ask', description: 'Ask CodeKB-MCP v0.3.0 about the indexed codebase.' },
+  display: { label: 'CodeKB Ask', description: 'Ask CodeKB-MCP v0.5.0 about the indexed codebase.' },
   operation: {
     inputFields: [
       { key: 'query', label: 'Question', type: 'text', required: true },

@@ -7,9 +7,9 @@ const os = require('os');
 const path = require('path');
 
 const VERSION = '4.0.0';
-const NANO_VERSION = '5.0.1';
+const NANO_VERSION = '5.3.1';
 const PROXY_VERSION = '3.3.2';
-const CODEKB_VERSION = '0.3.0';
+const CODEKB_VERSION = '0.5.0';
 
 const INSTALL_DIR = process.env.HELIOSDB_CLI_INSTALL_DIR || path.join(os.homedir(), '.heliosdb', 'bin');
 
@@ -22,22 +22,22 @@ const COMPONENTS = {
       'darwin-arm64': {
         asset: `heliosdb-nano-v${NANO_VERSION}-aarch64-apple-darwin.tar.gz`,
         archive: 'tar.gz',
-        sha256: 'b29cdf407a749fc999798e36bd101238d996c5b642209388c47a1a0a9849ca6c',
+        sha256: 'PENDING_RELEASE_SHA256',
       },
       'linux-x64': {
         asset: `heliosdb-nano-v${NANO_VERSION}-x86_64-unknown-linux-gnu.tar.gz`,
         archive: 'tar.gz',
-        sha256: '79da44f5cc782eeee9249201f99c10813a917966505cc1a331052a5d257c1a9e',
+        sha256: 'PENDING_RELEASE_SHA256',
       },
       'linux-arm64': {
         asset: `heliosdb-nano-v${NANO_VERSION}-aarch64-unknown-linux-gnu.tar.gz`,
         archive: 'tar.gz',
-        sha256: '91abd1dc4fde97a506174ed89a647ec4fa79a412db4b701fcedfb267a6e7f632',
+        sha256: 'PENDING_RELEASE_SHA256',
       },
       'win32-x64': {
         asset: `heliosdb-nano-v${NANO_VERSION}-x86_64-pc-windows-msvc.zip`,
         archive: 'zip',
-        sha256: 'cf9dbc3c22f3ce1f67190d53a5c6d544613f147340211812e5f36d21e2aff46d',
+        sha256: 'PENDING_RELEASE_SHA256',
       },
     },
   },
@@ -80,22 +80,22 @@ const COMPONENTS = {
       'darwin-arm64': {
         asset: 'heliosdb-codekb-mcp-macos-aarch64',
         archive: 'raw',
-        sha256: '07c5bf876274b35da953f0286ec2241ec5f51818fb9ad0d486d138c87fd4dd6f',
+        sha256: 'PENDING_RELEASE_SHA256',
       },
       'darwin-x64': {
         asset: 'heliosdb-codekb-mcp-macos-x86_64',
         archive: 'raw',
-        sha256: '402a25d34b59eed86881c26d276d1799848842c3d2e0c8b27de2ef0efd8e1cac',
+        sha256: 'PENDING_RELEASE_SHA256',
       },
       'linux-x64': {
         asset: 'heliosdb-codekb-mcp-linux-x86_64',
         archive: 'raw',
-        sha256: 'c0f79144de16cab8d2584650377d586d37bf7da075a836024cd88ae5a550bd61',
+        sha256: 'PENDING_RELEASE_SHA256',
       },
       'linux-arm64': {
         asset: 'heliosdb-codekb-mcp-linux-aarch64',
         archive: 'raw',
-        sha256: '16892a86c00e2167352b044b2761d788002d66525eab1d885bf2418491b2601d',
+        sha256: 'PENDING_RELEASE_SHA256',
       },
     },
   },
@@ -161,6 +161,9 @@ function downloadAndVerify(component, installDir = INSTALL_DIR) {
 
   try {
     execFileSync('curl', ['-fsSL', '-o', downloadPath, spec.url], { stdio: 'inherit' });
+    if (spec.sha256.startsWith('PENDING_')) {
+      throw new Error(`Release SHA256 for ${spec.asset} is pending release publication`);
+    }
     const actualSha = sha256File(downloadPath);
     if (actualSha !== spec.sha256) {
       throw new Error(`SHA256 mismatch for ${spec.asset}: expected ${spec.sha256}, got ${actualSha}`);
@@ -200,7 +203,27 @@ function downloadAndVerify(component, installDir = INSTALL_DIR) {
   }
 }
 
+function resolveOptionalBinary(component = 'nano', platform = process.platform, arch = process.arch) {
+  const cfg = COMPONENTS[component];
+  if (!cfg) return null;
+  const key = getPlatformKey(platform, arch);
+  const ext = platform === 'win32' ? '.exe' : '';
+  const pkgName = `@heliosdb/cli-${key}`;
+  try {
+    const pkgJsonPath = require.resolve(`${pkgName}/package.json`);
+    const candidate = path.join(path.dirname(pkgJsonPath), 'bin', `${cfg.binaryName}${ext}`);
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  } catch {}
+  return null;
+}
+
 function ensureBinary(component = 'nano', installDir = INSTALL_DIR) {
+  const packaged = resolveOptionalBinary(component);
+  if (packaged) {
+    return packaged;
+  }
   if (!isBinaryUpToDate(component, installDir)) {
     downloadAndVerify(component, installDir);
   }
@@ -460,6 +483,7 @@ module.exports = {
   getPlatformKey,
   getBinarySpec,
   getBinaryPath,
+  resolveOptionalBinary,
   buildNanoStartArgs,
   buildNanoChildEnv,
   setupMcpConfigs,

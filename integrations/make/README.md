@@ -1,8 +1,8 @@
 # HeliosDB Make (Integromat) Custom App (`v3.0.0`)
 
-Custom app definition (`heliosdb-module.json`) for **HeliosDB-Nano (`v5.0+`)**, **HeliosDB-Proxy (`v3.3+`)**, and **HeliosDB-CodeKB-MCP (`v0.3+`)**.
+Custom app definition (`heliosdb-module.json`) for **HeliosDB-Nano (`v5.3+`)**, **HeliosDB-Proxy (`v3.3+`)**, and **HeliosDB-CodeKB-MCP (`v0.5+`)**.
 
-> Note on server editions: `/v1/...` REST modules and triggers target **HeliosDB Nano** (`>=5.0.1`).
+> Note on server editions: `/v1/...` REST modules and triggers target **HeliosDB Nano** (`>=5.3.1`).
 
 ## Modules & Trigger
 

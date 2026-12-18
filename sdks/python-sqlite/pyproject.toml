@@ -75,11 +75,11 @@ classifiers = [
 ]
 requires-python = ">=3.8"
 
-# The in-process HeliosDB Nano engine for embedded mode (typed results).
+# The in-process HeliosDB Nano engine for embedded mode (typed results; tested through Nano 5.3.1).
 # Its wheels are published for Linux x86_64; elsewhere embedded mode falls
 # back to the heliosdb-nano REPL subprocess with a warning.
 dependencies = [
-    "heliosdb-nano-embedded>=4.31.1; platform_system == 'Linux' and platform_machine == 'x86_64'",
+    "heliosdb-nano-embedded>=5.0.0; platform_system == 'Linux' and platform_machine == 'x86_64'",
 ]
 
 [project.optional-dependencies]
@@ -102,7 +102,7 @@ async = [
 
 # Embedded mode on the in-process engine, on any platform with a wheel
 embedded = [
-    "heliosdb-nano-embedded>=4.31.1",
+    "heliosdb-nano-embedded>=5.0.0",
 ]
 
 # Daemon mode: connect to a running HeliosDB server (PostgreSQL wire protocol)

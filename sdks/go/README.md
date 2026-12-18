@@ -1,6 +1,6 @@
 # HeliosDB Go Client
 
-Go client for **HeliosDB-Nano (`v5.0+`)**, **HeliosDB-Proxy (`v3.3+`)**, and **HeliosDB-CodeKB-MCP (`v0.3+`)** with zero external dependencies.
+Go client for **HeliosDB-Nano (`v5.3+`)**, **HeliosDB-Proxy (`v3.3+`)**, and **HeliosDB-CodeKB-MCP (`v0.5+`)** with zero external dependencies.
 
 - Direct Nano `/v1/...` HTTP routes (`Query`, `Execute`, `QueryAt` via `AS OF TIMESTAMP`, `ListTables`/`QueryTableData` on `/v1/:name/tables*`, branches/merge/diff, `/v1/vectors/*` `ApiResponse` unwrapping, `/v1/documents/*`, `/v1/agents/memory/*`, `/v1/chat/*`, `/v1/schema/*`, `/v1/queries/*`)
 - Stateful HTTP transactions over Nano Hrana `/v2/pipeline` (`BeginPipelineTx`)
@@ -10,11 +10,17 @@ Go client for **HeliosDB-Nano (`v5.0+`)**, **HeliosDB-Proxy (`v3.3+`)**, and **H
 - **HeliosDB-CodeKB-MCP** (`:8765/mcp`) & Nano/Proxy MCP client (`CodeKBClient`, `MCPClient`) decoding `helios.answer_card.v1`
 
 For HeliosDB-Proxy WASM plugins in Go/TinyGo, see [`proxy-plugin-wasm/`](proxy-plugin-wasm/).
-For HeliosDB Full stored procedures (not currently enabled on `heliosdb-full`), see [`wasm/`](wasm/).
+For HeliosDB Full stored procedures (**Preview / Pending Server Support** — not currently enabled on `heliosdb-full`), see [`wasm/`](wasm/).
 
-## Install
+> **Edition note:** HTTP `/v1/...` routes target **HeliosDB-Nano** (`>=5.0.1`, tested on `5.3.1`) and **HeliosDB-Lite** HTTP gateways. Connect to **HeliosDB-Full** with standard Go PostgreSQL drivers (`pgx`, `database/sql`).
+
+## Install & Tagging
+
+Go submodules in this repository use path-prefixed semantic tags (`sdks/go/vX.Y.Z`, `sdks/go/proxy-plugin-wasm/vX.Y.Z`, `sdks/go/wasm/vX.Y.Z`):
 
 ```bash
+go get github.com/HeliosDatabase/HeliosDB-SDKs/sdks/go@v0.2.0
+# or latest tag:
 go get github.com/HeliosDatabase/HeliosDB-SDKs/sdks/go@latest
 ```
 
@@ -57,7 +63,7 @@ func main() {
 	events, _ := proxyClient.Query(ctx, "SELECT * FROM events")
 	fmt.Println(events.RowCount, "resume_token:", proxyClient.ResumeToken())
 
-	// 3. HeliosDB-CodeKB-MCP v0.3
+	// 3. HeliosDB-CodeKB-MCP v0.5.0
 	kb := heliosdb.NewCodeKBClient("http://127.0.0.1:8765/mcp")
 	card, _ := kb.Ask(ctx, "How does hybrid search work?", "answer", 1500)
 	if card.AnswerCard != nil {

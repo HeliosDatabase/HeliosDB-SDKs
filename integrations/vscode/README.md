@@ -1,8 +1,8 @@
 # HeliosDB for Visual Studio Code (`heliosdb-vscode` v3.0.0)
 
-VS Code extension supporting **HeliosDB-Nano (`v5.0+`)**, **HeliosDB-Proxy (`v3.3+`)**, and **HeliosDB-CodeKB-MCP (`v0.3+`)**.
+VS Code extension supporting **HeliosDB-Nano (`v5.3+`)**, **HeliosDB-Proxy (`v3.3+`)**, and **HeliosDB-CodeKB-MCP (`v0.5+`)**.
 
-> Note on server editions: HTTP REST `/v1/...` views and commands target **HeliosDB Nano** (`>=5.0.1`).
+> Note on server editions: HTTP REST `/v1/...` views and commands target **HeliosDB Nano** (`>=5.3.1`).
 
 ## Features
 
@@ -11,7 +11,7 @@ VS Code extension supporting **HeliosDB-Nano (`v5.0+`)**, **HeliosDB-Proxy (`v3.
   - `heliosdb.proxyExplainRoute` — Preview SQL execution via Proxy `:9093/sql` (`{"query": sql}`) and compute `hdb_slot_v1` shard slots
   - `heliosdb.proxyShardStatus` — Query `GET /api/sharding/status` on `:9090`
   - `heliosdb.proxyVitals` — Query `GET /api/db/vitals` on `:9090`
-- **CodeKB-MCP v0.3.0 Integration**:
+- **CodeKB-MCP v0.5.0 Integration**:
   - `heliosdb.codekbAsk` — Invoke the `helios` mega-tool (`{"action": "ask", "args": {"question": ...}}`) against `:8765/mcp`
   - `heliosdb.codekbSetupMcp` — Generate/update `.vscode/mcp.json`
   - Optional `heliosdb.codekbAutoRefreshOnSave` triggers incremental `heliosdb-codekb-mcp ingest --source <workspace> --only-paths <file>` on save

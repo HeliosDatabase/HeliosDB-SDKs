@@ -63,7 +63,7 @@ The `heliosdb-datasource.json` file contains pre-built query templates. You can 
 | `chatCompletion` | RAG-enabled chat completion (`/v1/chat/completions`) |
 | `naturalLanguageQuery` | Generate SQL via `/v1/chat/completions` |
 | `proxySql` | Execute SQL through HeliosDB Proxy (`:9093/sql`) |
-| `codekbAsk` | Query CodeKB-MCP `v0.3.0` `helios` gateway |
+| `codekbAsk` | Query CodeKB-MCP `v0.5.0` `helios` gateway |
 
 ## Example Usage
 

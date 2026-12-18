@@ -139,7 +139,7 @@ describe('hdb_slot_v1 sharding contract vectors', () => {
   });
 });
 
-describe('Hrana, Proxy v3.3.2, and CodeKB-MCP v0.3.0 clients', () => {
+describe('Hrana, Proxy v3.3.2, and CodeKB-MCP v0.5.0 clients', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });

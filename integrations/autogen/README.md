@@ -134,7 +134,7 @@ Target HeliosDB Proxy (`:9093/sql`) with automatic causal `X-Helios-Resume-Token
 |------|-------------|
 | `heliosdb_proxy_sql` | Execute SQL through `POST /sql` (`{"query", "params"}`) with `tenant_id` and `resume_token` |
 
-#### CodeKB-MCP v0.3.0 (`HeliosDBCodeKBTools`)
+#### CodeKB-MCP v0.5.0 (`HeliosDBCodeKBTools`)
 
 Target CodeKB-MCP (`:8765/mcp`) via the unified `helios` Streamable HTTP JSON-RPC gateway:
 

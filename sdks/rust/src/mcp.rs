@@ -1,4 +1,4 @@
-//! Unified JSON-RPC 2.0 MCP & CodeKB-MCP (`v0.3.0`) client (`POST /mcp`, `GET /info`).
+//! Unified JSON-RPC 2.0 MCP & CodeKB-MCP (`v0.5.0`) client (`POST /mcp`, `GET /info`).
 
 use crate::error::{parse_api_error, Error, Result};
 use reqwest::Client as HttpClient;
@@ -184,7 +184,7 @@ impl McpClient {
     }
 }
 
-/// Typed client for CodeKB-MCP `v0.3.0`'s compact `helios` gateway and Nano/Proxy MCP tools.
+/// Typed client for CodeKB-MCP `v0.5.0`'s compact `helios` gateway and Nano/Proxy MCP tools.
 #[derive(Clone)]
 pub struct CodeKbClient {
     mcp: McpClient,

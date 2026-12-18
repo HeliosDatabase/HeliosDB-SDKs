@@ -584,7 +584,7 @@ class HeliosDBProxyTools:
 
 
 class HeliosDBCodeKBTools:
-    """AutoGen tool collection wrapping CodeKB-MCP v0.3.0 ('helios' gateway)."""
+    """AutoGen tool collection wrapping CodeKB-MCP v0.5.0 ('helios' gateway)."""
 
     def __init__(
         self,

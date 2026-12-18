@@ -93,13 +93,26 @@ def binding_version(module: Any) -> str:
     return str(getattr(module, '__version__', 'unknown'))
 
 
-def classify_error(message: str) -> str:
+_INTEGRITY_SQLSTATES = frozenset(('23000', '23001', '23502', '23503', '23505', '23514'))
+_INTEGRITY_CODE_RE = re.compile(r'\b(23505|23503|23502|23514|23000|23001)\b')
+
+
+def classify_error(message: str, sqlstate: Optional[str] = None) -> str:
     """DB-API exception class name for an engine error message, following
     the classes sqlite3 raises for the equivalent SQLite errors."""
+    if sqlstate and (sqlstate in _INTEGRITY_SQLSTATES or sqlstate.startswith('23')):
+        return 'IntegrityError'
     text = message.lower()
     if 'multiple statements' in text:
         return 'ProgrammingError'
-    if ('constraint' in text or 'duplicate key' in text or 'violates' in text
+    if (_INTEGRITY_CODE_RE.search(text)
+            or 'unique constraint' in text
+            or 'foreign key constraint' in text
+            or 'not null constraint' in text
+            or 'check constraint' in text
+            or 'constraint' in text
+            or 'duplicate key' in text
+            or 'violates' in text
             or 'foreign key' in text):
         return 'IntegrityError'
     if 'cannot cast' in text or 'invalid digit' in text or 'out of range' in text:

@@ -1,4 +1,4 @@
-"""HeliosDB Python SDK (v4.0.0) for Nano v5, Proxy v3.3.2, and CodeKB-MCP v0.3.0."""
+"""HeliosDB Python SDK (v4.0.0) for Nano v5, Proxy v3.3.2, and CodeKB-MCP v0.5.0."""
 
 from heliosdb.branch import Branch, BranchContext, TableQuery
 from heliosdb.client import AsyncHeliosDB, HeliosDB, HeliosDBConfig, encode_query_param

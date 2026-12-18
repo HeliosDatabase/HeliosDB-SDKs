@@ -2,7 +2,7 @@
   "name": "heliosdb",
   "label": "HeliosDB",
   "version": "3.0.0",
-  "description": "Connect to HeliosDB Nano v5.0.1, Proxy v3.3.2, and CodeKB-MCP v0.3.0.",
+  "description": "Connect to HeliosDB Nano v5.3.1, Proxy v3.3.2, and CodeKB-MCP v0.5.0.",
   "base_url": "{{connection.url}}",
   "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZD0iTTEyIDJDNi40OCAyIDIgNi40OCAyIDEyczQuNDggMTAgMTAgMTAgMTAtNC40OCAxMC0xMFMxNy41MiAyIDEyIDJ6bTAgMThjLTQuNDEgMC04LTMuNTktOC04czMuNTktOCA4LTggOCAzLjU5IDggOC0zLjU5IDgtOCA4eiIgZmlsbD0iIzQyODVGNCIvPjwvc3ZnPg==",
 
@@ -245,7 +245,7 @@
 
     "codekb_ask": {
       "label": "CodeKB Ask",
-      "description": "Call CodeKB-MCP v0.3.0 helios gateway via JSON-RPC",
+      "description": "Call CodeKB-MCP v0.5.0 helios gateway via JSON-RPC",
       "connection": true,
       "parameters": [
         { "name": "query", "type": "text", "label": "Question", "required": true }

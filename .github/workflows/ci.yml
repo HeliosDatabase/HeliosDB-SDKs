@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python-sdk:
+    name: sdks/python (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "sdks/python[dev]"
+      - run: pytest sdks/python/tests -q
+      - run: mypy --ignore-missing-imports sdks/python/heliosdb/__init__.py sdks/python/heliosdb/branch.py sdks/python/heliosdb/client.py sdks/python/heliosdb/exceptions.py sdks/python/heliosdb/hrana.py sdks/python/heliosdb/mcp.py sdks/python/heliosdb/memory.py sdks/python/heliosdb/models.py sdks/python/heliosdb/proxy.py sdks/python/heliosdb/rest_baas.py sdks/python/heliosdb/sharding.py sdks/python/heliosdb/vector.py
+      - run: ruff check --select E9,F63,F7,F82 sdks/python sdks/python-sqlite
+
+  python-sqlite:
+    name: sdks/python-sqlite (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e sdks/python-sqlite pytest pytest-asyncio pytest-timeout psycopg2-binary
+      - run: pytest -o addopts="" sdks/python-sqlite/tests -q
+
+  typescript-and-cli:
+    name: sdks/typescript & @heliosdb/cli
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Test TypeScript SDK (@heliosdb/client)
+        working-directory: sdks/typescript
+        run: |
+          npm ci --ignore-scripts || npm install --ignore-scripts
+          npm run typecheck
+          npm run build
+          npm test
+      - name: Test Node CLI (@heliosdb/cli, --ignore-scripts)
+        working-directory: cli
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          node --check index.js
+          node --test test.js
+
+  rust-sdks:
+    name: sdks/rust & proxy-plugin-sdk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            sdks/rust
+            sdks/rust/proxy-plugin-sdk
+      - working-directory: sdks/rust
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+      - working-directory: sdks/rust/proxy-plugin-sdk
+        run: |
+          cargo test
+
+  go-sdks:
+    name: sdks/go, proxy-plugin-wasm & wasm conformance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - working-directory: sdks/go
+        run: |
+          go vet ./...
+          go test -v ./...
+      - working-directory: sdks/go/proxy-plugin-wasm
+        run: |
+          go vet ./...
+          go test -v ./...
+      - working-directory: sdks/go/wasm
+        run: |
+          go vet ./...
+          go test -v ./...

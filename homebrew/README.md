@@ -4,9 +4,11 @@ Official Homebrew tap formulas for installing pre-built release binaries on macO
 
 | Formula | Version | Description |
 |---------|---------|-------------|
-| [`heliosdb-nano.rb`](heliosdb-nano.rb) | `5.0.1` | HeliosDB-Nano single-node database server & CLI |
+| [`heliosdb-nano.rb`](heliosdb-nano.rb) | `5.3.1` | HeliosDB-Nano single-node database server & CLI |
 | [`heliosdb-proxy.rb`](heliosdb-proxy.rb) | `3.3.2` | HeliosDB-Proxy connection router, HTTP `/sql` gateway & Admin API |
-| [`heliosdb-codekb-mcp.rb`](heliosdb-codekb-mcp.rb) | `0.3.0` | HeliosDB-CodeKB-MCP local codebase MCP server |
+| [`heliosdb-codekb-mcp.rb`](heliosdb-codekb-mcp.rb) | `0.5.0` | HeliosDB-CodeKB-MCP local codebase MCP server |
+
+> **Checksum Sync Note:** `heliosdb-nano.rb` (`5.3.1`) and `heliosdb-codekb-mcp.rb` (`0.5.0`) currently carry zeroed placeholder SHA-256 values (`0000...0000`) while awaiting automated checksum population from the `HeliosDatabase/homebrew-tap` release sync workflow ([`homebrew-sync.yml`](../.github/workflows/homebrew-sync.yml)).
 
 ## Installation
 

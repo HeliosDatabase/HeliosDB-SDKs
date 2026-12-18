@@ -1,0 +1,49 @@
+name: Integrations Smoke Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "integrations/**"
+      - ".github/workflows/integrations-smoke.yml"
+  pull_request:
+    paths:
+      - "integrations/**"
+      - ".github/workflows/integrations-smoke.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  node-and-manifest-integrations:
+    name: Smoke test VS Code, n8n, Zapier, Make, and Retool
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: node --test integrations/smoke.test.mjs
+      - name: Typecheck VS Code extension
+        working-directory: integrations/vscode
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npx tsc --noEmit
+      - name: Typecheck n8n community node
+        working-directory: integrations/n8n
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npx tsc --noEmit
+
+  autogen-integration:
+    name: Smoke test AutoGen integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "integrations/autogen[dev]" pytest pytest-asyncio httpx pydantic
+      - run: pytest integrations/autogen/tests -v

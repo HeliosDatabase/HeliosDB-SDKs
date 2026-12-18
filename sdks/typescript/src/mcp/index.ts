@@ -1,5 +1,5 @@
 /**
- * Streamable HTTP MCP client and CodeKB-MCP v0.3.0 ('helios' gateway) client.
+ * Streamable HTTP MCP client and CodeKB-MCP v0.5.0 ('helios' gateway) client.
  */
 
 import { HeliosDBError } from '../errors';

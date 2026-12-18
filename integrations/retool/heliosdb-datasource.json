@@ -2,7 +2,7 @@
   "name": "HeliosDB",
   "version": "3.0.0",
   "type": "rest_api",
-  "description": "HeliosDB Nano v5.0.1, Proxy v3.3.2, and CodeKB-MCP v0.3.0 datasource templates",
+  "description": "HeliosDB Nano v5.3.1, Proxy v3.3.2, and CodeKB-MCP v0.5.0 datasource templates",
 
   "connection": {
     "fields": [
@@ -299,7 +299,7 @@
 
     "codekbAsk": {
       "name": "CodeKB Ask",
-      "description": "Query CodeKB-MCP v0.3.0 helios gateway",
+      "description": "Query CodeKB-MCP v0.5.0 helios gateway",
       "method": "POST",
       "url": "{{codekbMcpUrl}}",
       "headers": { "Accept": "application/json, text/event-stream" },

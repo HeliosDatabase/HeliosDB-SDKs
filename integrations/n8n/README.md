@@ -1,8 +1,8 @@
 # n8n-nodes-heliosdb (`v3.1.0`)
 
-Community n8n node and credentials (`HeliosDbApi`) for **HeliosDB-Nano (`v5.0+`)**, **HeliosDB-Proxy (`v3.3+`)**, and **HeliosDB-CodeKB-MCP (`v0.3+`)**.
+Community n8n node and credentials (`HeliosDbApi`) for **HeliosDB-Nano (`v5.3+`)**, **HeliosDB-Proxy (`v3.3+`)**, and **HeliosDB-CodeKB-MCP (`v0.5+`)**.
 
-> Note on server editions: Nano REST `/v1/...` operations target **HeliosDB Nano** (`>=5.0.1`).
+> Note on server editions: Nano REST `/v1/...` operations target **HeliosDB Nano** (`>=5.3.1`).
 
 ## Credentials (`HeliosDbApi`)
 
@@ -13,7 +13,7 @@ Community n8n node and credentials (`HeliosDbApi`) for **HeliosDB-Nano (`v5.0+`)
 
 - **Nano v5**: `query` (`/v1/branches/:name/query` with tagged params), `executeSql` (`/v1/branches/:name/execute`), `insert` (`/v1/:branch/tables/:table/data`), `vectorSearch`, `vectorSearchText`, `storeEmbedding`, `memorySave`, `memoryLoad`, `createBranch`, `mergeBranch`
 - **Proxy v3.3.2**: `proxySql` (`POST /sql` with `{"query": sql, "params": [...]}` + `X-Helios-Resume-Token`)
-- **CodeKB-MCP v0.3.0**: `codekb` (`helios` MCP gateway actions: `ask`, `repo_summary`, `symbol_card`, `file_lookup`, `doc_lookup`, `semantic_filter`, `list_actions`)
+- **CodeKB-MCP v0.5.0**: `codekb` (`helios` MCP gateway actions: `ask`, `repo_summary`, `symbol_card`, `file_lookup`, `doc_lookup`, `semantic_filter`, `list_actions`)
 
 ## Build
 

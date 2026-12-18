@@ -10,7 +10,7 @@ from heliosdb_sqlite import _embedded, _version, cli
 
 def test_version_constants_updated():
     assert _version.__version__ == "3.2.0"
-    assert _version.__heliosdb_version__ == "5.0.1"
+    assert _version.__heliosdb_version__ == "5.3.1"
     assert _version.__sqlite_api_version__ == "3.45.0"
 
 

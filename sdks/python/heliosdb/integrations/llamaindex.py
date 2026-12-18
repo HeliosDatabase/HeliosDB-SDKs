@@ -283,7 +283,7 @@ class HeliosDBLlamaVectorStore(VectorStore if LLAMAINDEX_AVAILABLE else object):
 
 
 class HeliosDBCodeKBRetriever:
-    """LlamaIndex-friendly CodeKB-MCP v0.3.0 retriever returning TextNode results."""
+    """LlamaIndex-friendly CodeKB-MCP v0.5.0 retriever returning TextNode results."""
 
     def __init__(
         self,

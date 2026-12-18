@@ -31,7 +31,7 @@ import re
 import warnings
 from collections.abc import Mapping
 from decimal import Decimal
-from typing import Any, List, Dict, Optional, Tuple, Union, Callable, Iterator
+from typing import Any, List, Dict, Optional, Sequence, Tuple, Union, Callable, Iterator
 from datetime import date, time as datetime_time, datetime
 from pathlib import Path
 
@@ -352,7 +352,7 @@ class Cursor:
         # the engine and never re-enters this rewriter (PRAGMA != INSERT).
         try:
             probe = Cursor(self.connection)
-            probe.execute(f"PRAGMA table_info({table})")
+            probe.execute(f"PRAGMA table_info({_quote_ident(table)})")
             pk_col: Optional[str] = None
             for row in probe._results:
                 # PRAGMA shape: (cid, name, type, notnull, dflt_value, pk)
@@ -467,9 +467,9 @@ class Cursor:
             sql = _sql.rewrite_ddl_types(sql)
         keyword = _sql.first_keyword(sql)
 
-        # Bind parameters: natively ($1..$n) on the in-process binding, as
-        # SQL literals for the REPL and wire transports.
-        if conn._backend is not None:
+        # Bind parameters natively ($1..$n on the in-process binding, and
+        # translated to native %s wire binds for daemon/psycopg2).
+        if conn._backend is not None or conn._mode == 'daemon':
             stmt, values = self._bind_native(sql, parameters)
         else:
             stmt, values = self._bind_parameters(sql, parameters), None
@@ -515,8 +515,10 @@ class Cursor:
 
         try:
             try:
-                if values is not None:
-                    results = conn._execute_bound(run_stmt, values, plan)
+                if conn._backend is not None:
+                    results = conn._execute_bound(run_stmt, values or [], plan)
+                elif conn._mode == 'daemon':
+                    results = conn._execute_daemon(run_stmt, values)
                 else:
                     results = conn._execute_sql(run_stmt)
             except Error:
@@ -525,8 +527,10 @@ class Cursor:
                 # A rewrite the engine rejects: run the statement as written.
                 plan.hidden = 0
                 run_stmt = _sql.rewrite_sqlite_aggregates(stmt) if conn._sqlite_types else stmt
-                if values is not None:
-                    results = conn._execute_bound(run_stmt, values, plan)
+                if conn._backend is not None:
+                    results = conn._execute_bound(run_stmt, values or [], plan)
+                elif conn._mode == 'daemon':
+                    results = conn._execute_daemon(run_stmt, values)
                 else:
                     results = conn._execute_sql(run_stmt)
             if plan is not None and plan.hidden and isinstance(results, dict):
@@ -1062,12 +1066,66 @@ def _is_vector(value: Any) -> bool:
         isinstance(x, (int, float)) and not isinstance(x, bool) for x in value)
 
 
+_BRANCH_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_-]*$')
+
+
 def _sql_literal(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
-def _sql_ident(name: str) -> str:
+def _quote_ident(name: str) -> str:
+    if not isinstance(name, str) or not name or '\x00' in name:
+        raise ProgrammingError(f"Invalid SQL identifier: {name!r}")
     return '"' + name.replace('"', '""') + '"'
+
+
+def _sql_ident(name: str) -> str:
+    return _quote_ident(name)
+
+
+def _validate_branch_name(branch_name: str) -> str:
+    if not isinstance(branch_name, str):
+        raise ProgrammingError(f"Invalid branch name: {branch_name!r}")
+    cleaned = branch_name.strip()
+    if not _BRANCH_NAME_RE.match(cleaned):
+        raise ProgrammingError(f"Invalid branch name: {branch_name!r}")
+    return cleaned
+
+
+def _adapt_psycopg_value(value: Any) -> Any:
+    if value is None:
+        return None
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value)
+    if isinstance(value, list):
+        return '[' + ', '.join(repr(float(x)) for x in value) + ']'
+    return value
+
+
+def _to_psycopg_query(sql: str, params: Optional[Sequence[Any]] = None) -> Tuple[str, Optional[Tuple[Any, ...]]]:
+    """Rewrite ``$1..$n`` placeholders in ``sql`` to ``%s`` and return
+    ``(pg_sql, pg_params)`` for psycopg2 native parameter binding."""
+    if not params:
+        return sql, None
+    placeholders = _sql.find_placeholders(sql)
+    natives = [p for p in placeholders if p.kind == 'native']
+    if not natives:
+        return sql, None
+    out: List[str] = []
+    pg_values: List[Any] = []
+    pos = 0
+    for p in natives:
+        out.append(sql[pos:p.start].replace('%', '%%'))
+        out.append('%s')
+        idx = int(p.key) - 1  # type: ignore[arg-type]
+        if idx < 0 or idx >= len(params):
+            raise ProgrammingError(
+                f"Incorrect number of bindings supplied for placeholder ${p.key}."
+            )
+        pg_values.append(_adapt_psycopg_value(params[idx]))
+        pos = p.end
+    out.append(sql[pos:].replace('%', '%%'))
+    return ''.join(out), tuple(pg_values)
 
 
 class _RowidPlan:
@@ -1687,10 +1745,25 @@ class Connection:
         text REPL fallback."""
         return self._sqlite_types and (self._backend is not None or self._mode == 'daemon')
 
-    def _internal_rows(self, sql: str) -> List[List[Any]]:
+    def _internal_rows(self, sql: str, params: Optional[Sequence[Any]] = None) -> List[List[Any]]:
         """Run an internal statement (catalog lookups, sequence upkeep)
         outside any Cursor; returns its rows."""
-        result = self._execute_sql(sql)
+        if self._backend is not None:
+            result = self._execute_bound(sql, list(params or []))
+        elif self._mode == 'daemon':
+            result = self._execute_daemon(sql, params)
+        elif params:
+            placeholders = _sql.find_placeholders(sql)
+            natives = [p for p in placeholders if p.kind == 'native']
+            if natives:
+                texts = [
+                    Cursor._format_value(None, params[int(p.key) - 1], int(p.key))  # type: ignore[arg-type]
+                    for p in natives
+                ]
+                sql = Cursor._splice(sql, natives, texts)
+            result = self._execute_sql(sql)
+        else:
+            result = self._execute_sql(sql)
         if isinstance(result, dict):
             return [list(r) for r in result.get('rows', [])]
         return []
@@ -1706,7 +1779,9 @@ class Connection:
     def _table_exists(self, table: str) -> bool:
         rows = self._internal_rows(
             'SELECT table_name FROM information_schema.tables '
-            f'WHERE table_name = {_sql_literal(table)}')
+            'WHERE table_name = $1',
+            [table],
+        )
         return bool(rows)
 
     def _rowid_info(self, table: str) -> Optional[Tuple[str, str, int]]:
@@ -1721,7 +1796,9 @@ class Connection:
         try:
             rows = self._internal_rows(
                 'SELECT column_name, column_default, ordinal_position FROM '
-                f'information_schema.columns WHERE table_name = {_sql_literal(table)}')
+                'information_schema.columns WHERE table_name = $1',
+                [table],
+            )
             rows = [r for r in rows if len(r) >= 3]
             rows.sort(key=lambda r: int(r[2] or 0))
             for position, row in enumerate(rows):
@@ -1847,8 +1924,10 @@ class Connection:
         """Set the rowid sequence so its next value is max(key) + 1."""
         try:
             self._internal_rows(
-                f'SELECT setval({_sql_literal(sequence)}, '
-                f'COALESCE(max({_sql_ident(column)}), 0) + 1, false) FROM {_sql_ident(table)}')
+                f'SELECT setval($1, '
+                f'COALESCE(max({_quote_ident(column)}), 0) + 1, false) FROM {_quote_ident(table)}',
+                [sequence],
+            )
             self._rowid_hw.pop(table, None)
         except Error as e:
             warnings.warn(
@@ -1871,9 +1950,10 @@ class Connection:
                     top = found if top is None else max(top, found)
             if top is None or top < 1 or top <= self._rowid_hw.get(plan.table, 0):
                 return
-            seq = _sql_literal(plan.sequence)
             rows = self._internal_rows(
-                f'SELECT setval({seq}, GREATEST(nextval({seq}) - 1, {int(top)}))')
+                'SELECT setval($1, GREATEST(nextval($1) - 1, $2))',
+                [plan.sequence, int(top)],
+            )
             self._rowid_hw[plan.table] = int(rows[0][0]) if rows and rows[0][0] is not None else top
         except (Error, TypeError, ValueError):
             # The row is stored; only automatic keys after it are affected.
@@ -1927,8 +2007,9 @@ class Connection:
                         self._internal_rows(f'DROP SEQUENCE IF EXISTS {rowid[1]}')
                     if self._declared_types and self._catalog_ready():
                         self._internal_rows(
-                            f'DELETE FROM {self.DECLTYPE_CATALOG} '
-                            f'WHERE table_name = {_sql_literal(table)}')
+                            f'DELETE FROM {self.DECLTYPE_CATALOG} WHERE table_name = $1',
+                            [table],
+                        )
             elif kind == 'alter' and self._declared_types:
                 table, action, args = data
                 if action == 'add_column':
@@ -1937,22 +2018,29 @@ class Connection:
                     return
                 elif action == 'rename_table':
                     self._internal_rows(
-                        f'UPDATE {self.DECLTYPE_CATALOG} SET table_name = {_sql_literal(args[0])} '
-                        f'WHERE table_name = {_sql_literal(table)}')
+                        f'UPDATE {self.DECLTYPE_CATALOG} SET table_name = $1 WHERE table_name = $2',
+                        [args[0], table],
+                    )
                 elif action == 'rename_column':
                     label = args[2] if len(args) > 2 and args[2] != args[1] else None
-                    set_label = ''
                     if self._catalog_has_labels(add=True):
-                        set_label = (', column_label = '
-                                     + ('NULL' if label is None else _sql_literal(label)))
-                    self._internal_rows(
-                        f'UPDATE {self.DECLTYPE_CATALOG} SET column_name = {_sql_literal(args[1])}'
-                        f'{set_label} WHERE table_name = {_sql_literal(table)} '
-                        f'AND column_name = {_sql_literal(args[0])}')
+                        self._internal_rows(
+                            f'UPDATE {self.DECLTYPE_CATALOG} SET column_name = $1, '
+                            'column_label = $2 WHERE table_name = $3 AND column_name = $4',
+                            [args[1], label, table, args[0]],
+                        )
+                    else:
+                        self._internal_rows(
+                            f'UPDATE {self.DECLTYPE_CATALOG} SET column_name = $1 '
+                            'WHERE table_name = $2 AND column_name = $3',
+                            [args[1], table, args[0]],
+                        )
                 elif action == 'drop_column':
                     self._internal_rows(
-                        f'DELETE FROM {self.DECLTYPE_CATALOG} WHERE table_name = {_sql_literal(table)} '
-                        f'AND column_name = {_sql_literal(args[0])}')
+                        f'DELETE FROM {self.DECLTYPE_CATALOG} WHERE table_name = $1 '
+                        'AND column_name = $2',
+                        [table, args[0]],
+                    )
         except Error as e:
             warnings.warn(f"heliosdb_sqlite: could not record declared column types: {e}",
                           RuntimeWarning)
@@ -1989,22 +2077,44 @@ class Connection:
             return
         self._catalog_ready(create=True)
         labels = self._catalog_has_labels(add=True)
-        names = ', '.join(_sql_literal(name) for name, _, _ in entries)
-        where = f'table_name = {_sql_literal(table)}'
-        self._internal_rows(f'DELETE FROM {self.DECLTYPE_CATALOG} WHERE {where}'
-                            + ('' if replace else f' AND column_name IN ({names})'))
-        if labels:
-            rows = ', '.join(
-                f'({_sql_literal(table)}, {_sql_literal(name)}, {_sql_literal(decl)}, '
-                f'{"NULL" if label is None else _sql_literal(label)})'
-                for name, decl, label in entries)
-            self._internal_rows(f'INSERT INTO {self.DECLTYPE_CATALOG} '
-                                f'(table_name, column_name, decltype, column_label) VALUES {rows}')
+        if replace:
+            self._internal_rows(
+                f'DELETE FROM {self.DECLTYPE_CATALOG} WHERE table_name = $1',
+                [table],
+            )
         else:
-            rows = ', '.join(f'({_sql_literal(table)}, {_sql_literal(name)}, {_sql_literal(decl)})'
-                             for name, decl, _ in entries)
-            self._internal_rows(f'INSERT INTO {self.DECLTYPE_CATALOG} '
-                                f'(table_name, column_name, decltype) VALUES {rows}')
+            placeholders = ', '.join(f'${i}' for i in range(2, len(entries) + 2))
+            self._internal_rows(
+                f'DELETE FROM {self.DECLTYPE_CATALOG} WHERE table_name = $1 '
+                f'AND column_name IN ({placeholders})',
+                [table] + [name for name, _, _ in entries],
+            )
+        if labels:
+            params: List[Any] = []
+            row_sqls: List[str] = []
+            for name, decl, label in entries:
+                base = len(params)
+                params.extend([table, name, decl, label])
+                row_sqls.append(f'(${base + 1}, ${base + 2}, ${base + 3}, ${base + 4})')
+            self._internal_rows(
+                f'INSERT INTO {self.DECLTYPE_CATALOG} '
+                f'(table_name, column_name, decltype, column_label) VALUES '
+                + ', '.join(row_sqls),
+                params,
+            )
+        else:
+            params = []
+            row_sqls = []
+            for name, decl, _ in entries:
+                base = len(params)
+                params.extend([table, name, decl])
+                row_sqls.append(f'(${base + 1}, ${base + 2}, ${base + 3})')
+            self._internal_rows(
+                f'INSERT INTO {self.DECLTYPE_CATALOG} '
+                f'(table_name, column_name, decltype) VALUES '
+                + ', '.join(row_sqls),
+                params,
+            )
 
     def _catalog_rows(self, table: str) -> Dict[str, Tuple[str, Optional[str]]]:
         """``{column: (declared type, name as declared)}`` recorded for
@@ -2019,8 +2129,8 @@ class Connection:
                 for row in self._internal_rows(
                         'SELECT column_name, decltype'
                         + (', column_label' if labels else '')
-                        + f' FROM {self.DECLTYPE_CATALOG} '
-                        f'WHERE table_name = {_sql_literal(table)}'):
+                        + f' FROM {self.DECLTYPE_CATALOG} WHERE table_name = $1',
+                        [table]):
                     if len(row) >= 2 and row[0] is not None and row[1] is not None:
                         label = row[2] if len(row) > 2 and row[2] is not None else None
                         rows[str(row[0])] = (str(row[1]), None if label is None else str(label))
@@ -2046,7 +2156,9 @@ class Connection:
         try:
             rows = self._internal_rows(
                 'SELECT column_name FROM information_schema.columns '
-                f'WHERE table_name = {_sql_literal(self.DECLTYPE_CATALOG)}')
+                'WHERE table_name = $1',
+                [self.DECLTYPE_CATALOG],
+            )
             present = 'column_label' in {str(r[0]) for r in rows if r}
             if not present and add:
                 self._internal_rows(f'ALTER TABLE {self.DECLTYPE_CATALOG} ADD COLUMN column_label TEXT')
@@ -2065,7 +2177,9 @@ class Connection:
         try:
             rows = self._internal_rows(
                 'SELECT column_name, ordinal_position, udt_name FROM information_schema.columns '
-                f'WHERE table_name = {_sql_literal(table)}')
+                'WHERE table_name = $1',
+                [table],
+            )
             rows = [r for r in rows if len(r) >= 3 and r[0] is not None]
             if rows:
                 rows.sort(key=lambda r: int(r[1] or 0))
@@ -2209,20 +2323,35 @@ class Connection:
             start_time = time.time()
             last_data_time = start_time
 
-            # Completion patterns that indicate query finished
-            completion_patterns = [
-                'ms)',              # Timing display: "(0.5ms)"
-                'row(s)',           # Row count: "1 row(s) affected"
-                'rows)',            # "(5 rows)"
-                'ERROR:',           # Error message
-                'Query OK',         # Success message
-                'CREATE TABLE',     # DDL success
-                'DROP TABLE',       # DDL success
-                'CREATE INDEX',     # DDL success
-                'BEGIN',            # Transaction started
-                'COMMIT',           # Transaction committed
-                'ROLLBACK',         # Transaction rolled back
-            ]
+            line_complete_re = re.compile(
+                r'(?m)^\s*(?:'
+                r'(?:ERROR|error):.*'
+                r'|Query OK.*'
+                r'|CREATE (?:TABLE|INDEX|VIEW|SEQUENCE|DATABASE)\b.*'
+                r'|DROP (?:TABLE|INDEX|VIEW|SEQUENCE|DATABASE)\b.*'
+                r'|ALTER TABLE\b.*'
+                r'|BEGIN\b.*|COMMIT\b.*|ROLLBACK\b.*'
+                r'|(?:INSERT|UPDATE|DELETE)\s+\d+.*'
+                r'|\(\d+\s+rows?\)'
+                r'|.*\b\d+\s+row\(s\)(?:\s+affected)?'
+                r'|.*\(\d+(?:\.\d+)?\s*ms\)'
+                r')\s*$'
+            )
+
+            def _repl_response_complete(text: str) -> bool:
+                if not text.endswith('\n'):
+                    return False
+                has_table_start = ('┌' in text or '╭' in text)
+                has_table_end = ('└' in text or '╰' in text)
+                if has_table_start and not has_table_end:
+                    # Do not terminate early on cell text while table is still streaming.
+                    return any(
+                        ln.lstrip().startswith(('ERROR:', 'error:'))
+                        for ln in text.splitlines()
+                    )
+                if has_table_end:
+                    return True
+                return bool(line_complete_re.search(text))
 
             while True:
                 elapsed = time.time() - start_time
@@ -2235,10 +2364,8 @@ class Connection:
                         output += chunk
                         last_data_time = time.time()
 
-                        # Check for completion patterns
                         output_str = output.decode('utf-8', errors='replace')
-                        if any(p in output_str for p in completion_patterns):
-                            # Wait a tiny bit to ensure we get the full line
+                        if _repl_response_complete(output_str):
                             time.sleep(0.02)
                             try:
                                 extra = os.read(self._heliosdb_process.stdout.fileno(), 4096)
@@ -2248,14 +2375,11 @@ class Connection:
                                 pass
                             break
                 except BlockingIOError:
-                    # No data available
                     idle_time = time.time() - last_data_time
                     if output and idle_time > 0.15:
-                        # Haven't received data for a bit, check if we have a complete response
                         output_str = output.decode('utf-8', errors='replace')
-                        if any(p in output_str for p in completion_patterns):
+                        if _repl_response_complete(output_str + '\n'):
                             break
-                        # Also break if we see a newline after table closing (empty result)
                         if '└' in output_str or '╰' in output_str or '+--' in output_str:
                             break
                     time.sleep(0.01)
@@ -2263,11 +2387,16 @@ class Connection:
 
             output_str = output.decode('utf-8', errors='replace')
 
-            # Check for errors in output
-            if 'ERROR:' in output_str or 'error:' in output_str:
-                for line in output_str.split('\n'):
-                    if 'ERROR:' in line or 'error:' in line:
-                        raise DatabaseError(line.strip())
+            # Check for REPL error lines (ignore occurrences inside table cells).
+            err_lines = [
+                line.strip()
+                for line in output_str.splitlines()
+                if line.lstrip().startswith(('ERROR:', 'error:'))
+            ]
+            if err_lines:
+                err_msg = '\n'.join(err_lines)
+                err_cls = _DRIVER_ERRORS.get(_embedded.classify_error(err_msg), DatabaseError)
+                raise err_cls(err_msg)
 
             # Parse output
             return self._parse_repl_output(output_str, sql)
@@ -2276,9 +2405,9 @@ class Connection:
             # Process died, restart it
             self._heliosdb_process = None
             raise DatabaseError(f"REPL process died: {e}")
+        except Error:
+            raise
         except Exception as e:
-            if isinstance(e, (DatabaseError, OperationalError)):
-                raise
             raise DatabaseError(f"Failed to execute SQL: {e}")
 
     def _daemon_connect_params(self) -> Tuple[str, Dict[str, Any]]:
@@ -2359,11 +2488,13 @@ class Connection:
     _TRANSACTION_KEYWORDS = frozenset(('BEGIN', 'START', 'COMMIT', 'END', 'ROLLBACK',
                                        'SAVEPOINT', 'RELEASE'))
 
-    def _execute_daemon(self, sql: str) -> Union[Dict, int]:
-        """Execute SQL over the PostgreSQL wire protocol on the session."""
+    def _execute_daemon(self, sql: str, params: Optional[Sequence[Any]] = None) -> Union[Dict, int]:
+        """Execute SQL over the PostgreSQL wire protocol on the session using
+        native parameterized binds when parameters are supplied."""
         conn = self._daemon_connection()
         import psycopg2
 
+        pg_sql, pg_params = _to_psycopg_query(sql, params)
         guard = (self._in_transaction and self._statement_savepoints
                  and _sql.first_keyword(sql) not in self._TRANSACTION_KEYWORDS)
         try:
@@ -2371,7 +2502,10 @@ class Connection:
                 if guard:
                     cursor.execute(f'SAVEPOINT {self._STATEMENT_SAVEPOINT}')
                 try:
-                    cursor.execute(sql)
+                    if pg_params is not None:
+                        cursor.execute(pg_sql, pg_params)
+                    else:
+                        cursor.execute(pg_sql)
                 except psycopg2.Error:
                     if guard:
                         try:
@@ -2401,9 +2535,16 @@ class Connection:
                 if klass.__name__ in _DRIVER_ERRORS:
                     error_class = _DRIVER_ERRORS[klass.__name__]
                     break
+            pgcode = getattr(e, 'pgcode', None) or ''
+            msg = str(e).strip()
+            classified = _embedded.classify_error(msg, sqlstate=pgcode)
+            if classified == 'IntegrityError':
+                error_class = IntegrityError
+            elif error_class is DatabaseError:
+                error_class = _DRIVER_ERRORS.get(classified, DatabaseError)
             if error_class in (ProgrammingError, InternalError):
                 error_class = OperationalError
-            raise error_class(str(e).strip()) from None
+            raise error_class(msg) from None
 
     def _parse_repl_output(self, output: str, sql: str) -> Union[Dict, int]:
         """
@@ -2457,18 +2598,27 @@ class Connection:
                 top, header_div, bottom = separator_indices[0], separator_indices[1], separator_indices[-1]
                 separator_set = set(separator_indices)
 
+                def _split_table_row(raw_line: str, sep: str) -> List[str]:
+                    stripped_line = raw_line.strip()
+                    parts = stripped_line.split(sep)
+                    if stripped_line.startswith(sep) and parts:
+                        parts = parts[1:]
+                    if stripped_line.endswith(sep) and parts:
+                        parts = parts[:-1]
+                    return [c.strip() for c in parts]
+
                 columns = []
                 for i in range(top + 1, header_div):
                     if i >= len(lines):
                         break
                     line = lines[i]
                     if '│' in line:
-                        cells = [c.strip() for c in line.split('│') if c.strip()]
+                        cells = _split_table_row(line, '│')
                     elif '|' in line:
-                        cells = [c.strip() for c in line.split('|') if c.strip()]
+                        cells = _split_table_row(line, '|')
                     else:
                         cells = line.split()
-                    if cells:
+                    if any(cells):
                         columns = cells
                         break
 
@@ -2478,13 +2628,13 @@ class Connection:
                         continue
                     row_line = lines[i]
                     if '│' in row_line:
-                        values = [v.strip() for v in row_line.split('│') if v.strip()]
+                        values = _split_table_row(row_line, '│')
                     elif '|' in row_line:
-                        values = [v.strip() for v in row_line.split('|') if v.strip()]
+                        values = _split_table_row(row_line, '|')
                     else:
                         continue
                     if values:
-                        values = [None if v.upper() == 'NULL' else v for v in values]
+                        values = [None if v == 'NULL' else v for v in values]
                         rows.append(values)
 
                 return {
@@ -2910,14 +3060,22 @@ class Connection:
         Returns:
             List of result tuples
         """
-        vector_str = '[' + ','.join(map(str, query_vector)) + ']'
+        q_table = _quote_ident(table)
+        q_col = _quote_ident(column)
+        try:
+            limit_val = int(limit)
+        except (TypeError, ValueError):
+            raise ProgrammingError(f"Invalid limit: {limit!r}") from None
+        if limit_val < 0:
+            raise ProgrammingError(f"Invalid limit: {limit!r}")
+        vector_str = '[' + ','.join(repr(float(x)) for x in query_vector) + ']'
         sql = f"""
-            SELECT * FROM {table}
-            ORDER BY {column} <-> '{vector_str}'::vector
-            LIMIT {limit}
+            SELECT * FROM {q_table}
+            ORDER BY {q_col} <-> ?::vector
+            LIMIT ?
         """
         cursor = self.cursor()
-        cursor.execute(sql)
+        cursor.execute(sql, (vector_str, limit_val))
         return cursor.fetchall()
 
     def create_branch(self, branch_name: str, from_branch: str = 'main') -> None:
@@ -2928,7 +3086,9 @@ class Connection:
             branch_name: New branch name
             from_branch: Source branch (default: main)
         """
-        sql = f"CREATE DATABASE BRANCH {branch_name} FROM {from_branch} AS OF NOW;"
+        safe_branch = _validate_branch_name(branch_name)
+        safe_from = _validate_branch_name(from_branch)
+        sql = f"CREATE DATABASE BRANCH {safe_branch} FROM {safe_from} AS OF NOW;"
         self.execute(sql)
 
     @property
@@ -2943,9 +3103,7 @@ class Connection:
         Args:
             branch_name: Target branch name ('main' switches back to default)
         """
-        cleaned = (branch_name or '').strip()
-        if not cleaned or any(ch in cleaned for ch in (';', '\n', '\r', "'", '"')):
-            raise ProgrammingError(f"Invalid branch name: {branch_name!r}")
+        cleaned = _validate_branch_name(branch_name)
         self.execute(f"USE BRANCH {cleaned}")
         self._current_branch = cleaned
         self._decltype_cache.clear()

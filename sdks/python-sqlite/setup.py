@@ -191,7 +191,7 @@ def get_version() -> str:
 def get_requirements() -> List[str]:
     """Get runtime requirements."""
     # The in-process engine for embedded mode; wheels exist for Linux x86_64.
-    return ["heliosdb-nano-embedded>=4.31.1; platform_system == 'Linux' and platform_machine == 'x86_64'"]
+    return ["heliosdb-nano-embedded>=5.0.0; platform_system == 'Linux' and platform_machine == 'x86_64'"]
 
 
 def get_dev_requirements() -> List[str]:
@@ -268,7 +268,7 @@ if __name__ == "__main__":
                 "aiofiles>=23.0.0",
             ],
             "embedded": [
-                "heliosdb-nano-embedded>=4.31.1",
+                "heliosdb-nano-embedded>=5.0.0",
             ],
             "daemon": [
                 "psycopg2-binary>=2.8",

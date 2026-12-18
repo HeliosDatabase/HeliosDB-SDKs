@@ -1,7 +1,7 @@
 {
   "name": "n8n-nodes-heliosdb",
   "version": "3.1.0",
-  "description": "n8n nodes for HeliosDB Nano v5, Proxy v3.3.2, and CodeKB-MCP v0.3.0",
+  "description": "n8n nodes for HeliosDB Nano v5.3.1, Proxy v3.3.2, and CodeKB-MCP v0.5.0",
   "license": "Apache-2.0",
   "homepage": "https://github.com/HeliosDatabase/HeliosDB-SDKs/tree/main/integrations/n8n",
   "repository": {

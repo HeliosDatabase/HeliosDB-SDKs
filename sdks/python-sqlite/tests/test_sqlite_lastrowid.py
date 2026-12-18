@@ -23,7 +23,7 @@ class FakeEngine:
     def __call__(self, sql):
         self.statements.append(sql)
         up = sql.strip().upper()
-        m = re.match(r'PRAGMA TABLE_INFO\((\w+)\)', up)
+        m = re.match(r'PRAGMA TABLE_INFO\("?(\w+)"?\)', up)
         if m:
             table = m.group(1).lower()
             if table not in self.schemas:
@@ -137,7 +137,7 @@ def test_schema_prefix_and_quoted_names():
     cur.execute('INSERT INTO "users" (name) VALUES (\'b\')')
     assert cur.lastrowid == 2
     pragmas = [s for s in engine.statements if s.upper().startswith('PRAGMA')]
-    assert pragmas == ['PRAGMA table_info(users)']  # cached across statements
+    assert pragmas == ['PRAGMA table_info("users")']  # cached across statements
 
 
 def test_pk_cache_shared_across_cursors():

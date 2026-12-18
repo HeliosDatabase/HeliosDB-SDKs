@@ -5,11 +5,26 @@ const os = require('node:os');
 const path = require('node:path');
 
 const cli = require('./index.js');
+const pkg = require('./package.json');
+
+test('package metadata uses @heliosdb/cli, optionalDependencies, and zero install scripts', () => {
+  assert.equal(pkg.name, '@heliosdb/cli');
+  assert.equal(pkg.bin.heliosdb, './index.js');
+  assert.equal(pkg.scripts.preinstall, undefined);
+  assert.equal(pkg.scripts.postinstall, undefined);
+  assert.deepEqual(Object.keys(pkg.optionalDependencies).sort(), [
+    '@heliosdb/cli-darwin-arm64',
+    '@heliosdb/cli-darwin-x64',
+    '@heliosdb/cli-linux-arm64',
+    '@heliosdb/cli-linux-x64',
+    '@heliosdb/cli-win32-x64',
+  ]);
+});
 
 test('component versions match latest releases', () => {
-  assert.equal(cli.NANO_VERSION, '5.0.1');
+  assert.equal(cli.NANO_VERSION, '5.3.1');
   assert.equal(cli.PROXY_VERSION, '3.3.2');
-  assert.equal(cli.CODEKB_VERSION, '0.3.0');
+  assert.equal(cli.CODEKB_VERSION, '0.5.0');
 });
 
 test('Nano Windows x64 zip target is supported', () => {
@@ -17,9 +32,9 @@ test('Nano Windows x64 zip target is supported', () => {
   assert.equal(win.archive, 'zip');
   assert.equal(
     win.url,
-    'https://github.com/HeliosDatabase/HeliosDB-Nano/releases/download/v5.0.1/heliosdb-nano-v5.0.1-x86_64-pc-windows-msvc.zip'
+    'https://github.com/HeliosDatabase/HeliosDB-Nano/releases/download/v5.3.1/heliosdb-nano-v5.3.1-x86_64-pc-windows-msvc.zip'
   );
-  assert.equal(win.sha256, 'cf9dbc3c22f3ce1f67190d53a5c6d544613f147340211812e5f36d21e2aff46d');
+  assert.equal(win.sha256, 'PENDING_RELEASE_SHA256');
 });
 
 test('Proxy and CodeKB binary URLs resolve cleanly', () => {
@@ -34,7 +49,7 @@ test('Proxy and CodeKB binary URLs resolve cleanly', () => {
   assert.equal(codekb.archive, 'raw');
   assert.equal(
     codekb.url,
-    'https://github.com/HeliosDatabase/HeliosDB-CodeKB-MCP/releases/download/v0.3.0/heliosdb-codekb-mcp-macos-aarch64'
+    'https://github.com/HeliosDatabase/HeliosDB-CodeKB-MCP/releases/download/v0.5.0/heliosdb-codekb-mcp-macos-aarch64'
   );
 });
 

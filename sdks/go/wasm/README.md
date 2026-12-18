@@ -1,3 +1,7 @@
+> **Status: Preview / Pending Server Support on HeliosDB Full** — `heliosdb-full` does not execute WASM stored procedures yet and returns SQLSTATE `0A000`. Use `heliosdbtest` and `conformance/` for local validation ahead of server enablement.
+
+Module tag convention: `sdks/go/wasm/vX.Y.Z`.
+
 # HeliosDB Go WASM procedure SDK
 
 > **Looking for HeliosDB-Proxy WASM plugins (`pre_query`, `route`, `post_query`, `authenticate`)?**

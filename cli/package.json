@@ -1,12 +1,19 @@
 {
-  "name": "heliosdb",
+  "name": "@heliosdb/cli",
   "version": "4.0.0",
-  "description": "HeliosDB CLI — Manage HeliosDB-Nano v5, HeliosDB-Proxy v3.3, and CodeKB-MCP v0.3",
+  "description": "HeliosDB CLI \u2014 Manage HeliosDB-Nano v5.3.1, HeliosDB-Proxy v3.3.2, and CodeKB-MCP v0.5.0",
   "bin": {
     "heliosdb": "./index.js"
   },
   "scripts": {
     "test": "node --test test.js"
+  },
+  "optionalDependencies": {
+    "@heliosdb/cli-linux-x64": "4.0.0",
+    "@heliosdb/cli-linux-arm64": "4.0.0",
+    "@heliosdb/cli-darwin-arm64": "4.0.0",
+    "@heliosdb/cli-darwin-x64": "4.0.0",
+    "@heliosdb/cli-win32-x64": "4.0.0"
   },
   "keywords": [
     "database",

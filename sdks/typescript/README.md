@@ -1,11 +1,11 @@
 # HeliosDB TypeScript SDK (`@heliosdb/client` v4.0.0)
 
 Official TypeScript/JavaScript SDK for:
-- **HeliosDB Nano v5.0.1** (SQL `/query` & `/execute`, Hrana `/v2/pipeline`, `/v1/:branch/tables`, branching/diff/merge, HNSW vector stores + text/hybrid search, documents, agent memory, chat/RAG, PostgREST `/rest/v1/*`, Auth `/auth/v1/*`, Realtime WebSocket with heartbeat)
+- **HeliosDB Nano v5.3.1** (SQL `/query` & `/execute`, Hrana `/v2/pipeline`, `/v1/:branch/tables`, branching/diff/merge, HNSW vector stores + text/hybrid search, documents, agent memory, chat/RAG, PostgREST `/rest/v1/*`, Auth `/auth/v1/*`, Realtime WebSocket with heartbeat)
 - **HeliosDB Proxy v3.3.2** (`ProxySQLClient`, `ProxyAdminClient`, `HintBuilder`, `buildProxyDSN`, and `hdbSlotV1` consistent shard hashing)
-- **HeliosDB CodeKB-MCP v0.3.0** (`MCPClient` & `CodeKBClient` with `AnswerCardV1` decoding)
+- **HeliosDB CodeKB-MCP v0.5.0** (`MCPClient` & `CodeKBClient` with `AnswerCardV1` decoding)
 
-> Server edition note: HTTP REST `/v1/...` APIs target **HeliosDB Nano** (`>=5.0.1`).
+> Server edition note: HTTP REST `/v1/...` APIs target **HeliosDB Nano** (`>=5.3.1`).
 
 ## Quick Start
 

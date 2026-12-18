@@ -1,5 +1,5 @@
 /**
- * HeliosDB TypeScript SDK (v4.0.0) for Nano v5, Proxy v3.3.2, and CodeKB-MCP v0.3.0
+ * HeliosDB TypeScript SDK (v4.0.0) for Nano v5, Proxy v3.3.2, and CodeKB-MCP v0.5.0
  */
 
 export { HeliosDB, encodeQueryParam, injectAsOfTimestamp } from './client/heliosdb';
