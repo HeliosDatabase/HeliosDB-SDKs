@@ -1,20 +1,7 @@
-name: Homebrew Formula Sync
+name: Homebrew Formula Validation
 
 on:
   workflow_dispatch:
-    inputs:
-      nano_version:
-        description: "HeliosDB-Nano release version (without v)"
-        required: false
-        default: "5.3.1"
-      proxy_version:
-        description: "HeliosDB-Proxy release version (without v)"
-        required: false
-        default: "3.3.2"
-      codekb_version:
-        description: "HeliosDB-CodeKB-MCP release version (without v)"
-        required: false
-        default: "0.5.0"
   push:
     paths:
       - "homebrew/*.rb"
@@ -24,7 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  validate-and-sync:
+  validate:
+    name: Validate reference Homebrew formulas
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,22 +21,9 @@ jobs:
           for f in homebrew/*.rb; do
             ruby -c "$f"
           done
-      - name: Check release checksum placeholders
+      - name: List formula sha256 entries
         run: |
           grep -n "sha256" homebrew/*.rb
-      - name: Sync formulas to HeliosDatabase/homebrew-tap (when tap token configured)
-        if: env.HOMEBREW_TAP_TOKEN != ''
-        env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      - name: Authoritative tap sync notice
         run: |
-          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/HeliosDatabase/homebrew-tap.git" tap-repo
-          mkdir -p tap-repo/Formula
-          cp homebrew/*.rb tap-repo/Formula/
-          cd tap-repo
-          git config user.name "HeliosDB"
-          git config user.email "support@heliosdb.com"
-          if [ -n "$(git status --porcelain)" ]; then
-            git add Formula/*.rb
-            git commit -m "chore: sync HeliosDB Homebrew formulas"
-            git push
-          fi
+          echo "::notice title=Homebrew Tap Sync::HeliosDatabase/homebrew-tap is updated authoritatively by each product repository's release.yml (HeliosDB-Proxy, HeliosDB-Nano, HeliosDB-CodeKB-MCP). This workflow validates reference formula syntax only and never pushes to HeliosDatabase/homebrew-tap."
